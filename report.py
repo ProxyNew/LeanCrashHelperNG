@@ -24,6 +24,9 @@ def looks(v, base=None):
     if v < 0x10000:
         return f"a small number ({v}), not an address"
     canonical = v < 0x0000800000000000 or v >= 0xFFFF800000000000
+    b4 = v.to_bytes(8, "little")[:4]
+    if v < 1 << 32 and all(32 <= x < 127 for x in b4):
+        return f"text ('{b4.decode()}'), not an address"
     if canonical and base and base <= v < base + 0x4000000:
         return f"an address inside {GAME} (code or a global)"
     if canonical and v < 0x0000800000000000:
@@ -182,6 +185,8 @@ def verdict(crash, items, paths, names):
                     f"entry it used was empty ({crash.offset:#x}): the object was gone or never set up.")
         return f"The game called address {crash.offset:#x}: a function pointer it used was empty."
     acc = int(crash.access[1], 16) if crash.access else None
+    if crash.module and crash.module != GAME and not SYSTEM_DLLS.match(crash.module):
+        return in_plugin(crash, acc)
     if crash.module and crash.module != GAME and acc is not None and acc < 0x10000:
         return (f"{crash.module} used an object that does not exist: it read +{acc:#x} of an empty (null) pointer. "
                 "What the game handed it is traced below.")
@@ -231,9 +236,62 @@ def verdict(crash, items, paths, names):
     return from_value(crash, items, paths)
 
 
+def undecorate(sym):
+    """A Microsoft C++ symbol's qualified name: ?GetActorBase@Actor@RE@@QEAA... -> RE::Actor::GetActorBase."""
+    m = re.match(r"\?([^@?][^?]*?)@@", sym)
+    return "::".join(reversed(m[1].split("@"))) if m else sym
+
+
+def plugin_source(crash):
+    """The plugin's own function nearest the crash, from the call stack's source lines -> (where it crashed, its own
+    caller or None); library code (CommonLib, vcpkg, extern) is skipped to reach the plugin's own."""
+    lines = re.findall(r"^\t\[\s*\d+\]\s+0x[0-9A-F]+\s+(\S+)\+[0-9A-F]+[^|\n]*\|\s*(\S.*?):(\d+) (\S+)\s*$", crash.text, re.M)
+    own = [(f, n, s) for mod, f, n, s in lines if mod == crash.module]
+    if not own:
+        return None, None
+    lib = re.compile(r"(?i)[\\/](extern|vcpkg|buildtrees|commonlib\w*|external|third_?party)[\\/]")
+    word = lambda f, n, s: f"{undecorate(s)} ({re.split(r'[\\/]', f)[-1]}:{n})"
+    first = word(*own[0])
+    mine = next((x for x in own if not lib.search(x[0])), None)
+    return first, (word(*mine) if mine and mine is not own[0] else None)
+
+
+def in_plugin(crash, acc):
+    """The verdict for a crash inside an SKSE plugin's own code."""
+    s = f"The crash is in the SKSE plugin <b>{html.escape(crash.module)}</b>'s own code, not in the game's."
+    first, mine = plugin_source(crash)
+    if first:
+        s += f" It was in {html.escape(first)}" + (f", called from the plugin's {html.escape(mine)}" if mine else "") + "."
+    regs = [r for r, role in c_operand_regs(crash.insn or "") if role == "address" and r in crash.regs]
+    if regs:
+        v = crash.regs[regs[0]][0]
+        what = "null (0): an object that does not exist" if v == 0 else looks(v, crash.base).split(":")[0]
+        what = "a value that is " + what if what.startswith("not ") else what
+        s += f" It used {regs[0]} as a pointer, and it held {what}."
+    elif acc is not None and acc < 0x10000:
+        s += " It read through an empty (null) pointer."
+    objs = []
+    for r, raw in crash.regs.items():
+        ty = logged_type(raw)
+        if ty and re.fullmatch(r"[A-Za-z_][\w:]*", ty) and ty not in objs:
+            objs.append(ty)
+    if objs:
+        s += " Objects in its registers: " + ", ".join(html.escape(o) for o in objs[:5]) + "."
+    return s + (" Update the plugin and check that the build is for this game version; if it still crashes, report it to "
+                "its author with this log.")
+
+
+def c_operand_regs(insn):
+    import crashexplain
+    return crashexplain.operand_regs(insn)
+
+
 def from_value(crash, items, paths):
     """The verdict the log's values alone support, when no traced path gave a better one."""
     it = next((i for i in items if i["role"] in ("address", "table", "function") and i["raw"]), None)
+    if not it and crash.module == GAME:  # no kernel state at the fault: the log's register alone
+        r = next((r for r, role in c_operand_regs(crash.insn or "") if role == "address" and r in crash.regs), None)
+        it = r and {"reg": r, "raw": crash.regs[r], "w": None}
     if not it:
         return None
     v, look = it["raw"][0], looks(it["raw"][0], crash.base)
@@ -368,7 +426,7 @@ def write(path, crash, frames, at_fault, items, short_lines, fname, data=None):
                 out.append(value_html(it["raw"], crash.base))
         elif it["w"] and it["w"][0] == "at" and it["role"] != "index":
             import crashexplain as c
-            alts = c.value_words(it["w"], "function " + fn(it["m"])).split(" or ")
+            alts = c.value_words(it["w"], fn(it["m"])).split(" or ")
             out.append("<p>The kernel found more than one possible source and cannot tell which one it was:</p><ul>"
                        + "".join(f"<li>{e(x)}</li>" for x in alts) + "</ul>")
             if it["raw"]:

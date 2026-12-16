@@ -20,7 +20,7 @@ Here: the faulting read indexes the array at `+0x28` of an ActorKnowledge taken 
 with an index that is negative as a 32-bit number. A second log of the same run, which faults in `VCRUNTIME140.dll`,
 shows the same function copying from the same array: two crashes, one cause.
 
-Version 0.5.1.
+Version 0.6.0.
 
 ## Use
 
@@ -97,6 +97,8 @@ function starts.
   index, a call to 0); other crashes get the steps without a verdict.
 - `--data` reads only uncompressed plugin headers and record headers, and archives of version 104 and 105 with stored
   names; a mesh's source ignores the order the game loads archives in when several hold it (it lists them all).
+- A crash with no game code on the call stack at all is refused, also when it is inside an SKSE plugin (17 of 426
+  logs, mostly drivers and system DLLs).
 - The plugin scan misses plugins that find their patch site by a byte pattern, and plugins built for another game
   version (they hold that version's ID or address); a match means a plugin may patch there, not that it does.
 - A call stack is followed only through probable game frames in an unbroken run from the first one.

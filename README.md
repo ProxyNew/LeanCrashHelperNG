@@ -20,7 +20,7 @@ Here: the faulting read indexes the array at `+0x28` of an ActorKnowledge taken 
 with an index that is negative as a 32-bit number. A second log of the same run, which faults in `VCRUNTIME140.dll`,
 shows the same function copying from the same array: two crashes, one cause.
 
-Version 0.6.0.
+Version 0.7.0.
 
 ## Use
 
@@ -60,6 +60,17 @@ is encrypted on disk; Steamless unpacks it). The first run checks the whole game
 fact in `cache/`; each log after that takes about a second.
 
 Build the kernel first: `cd kernel` and `cargo build --release`.
+
+### A player's crashes together
+
+```
+python -I history.py <folder of crash logs | log files...>
+```
+
+Groups the crashes by place (module and offset), most frequent first, and for each place names the plugins and SKSE
+DLLs that changed in the crash just before its first one, and those that went away after its last one. Needs neither
+the kernel nor the game. A change next to a crash's start or end is a lead, not proof: the logs show only crashes,
+not the sessions in between. A log without a plugin list (cut off) is left out of that list's comparison.
 
 ## How it works
 

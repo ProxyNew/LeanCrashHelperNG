@@ -32,10 +32,16 @@ class Crash:
     def __init__(self, text):
         self.text = text
         self.version = (re.search(r"^Skyrim (?:SSE|VR) v([\d.]+)", text, re.M) or [None, None])[1]
-        m = re.search(r'^Unhandled exception "([^"]+)" at 0x([0-9A-Fa-f]+)(?: (\S+)\+([0-9A-Fa-f]+))?[ \t]*(.*)$', text, re.M)
+        m = re.search(r'^Unhandled exception (?:"([^"]+)" )?at 0x([0-9A-Fa-f]+)(?: (\S+)\+([0-9A-Fa-f]+))?[ \t]*(.*)$', text, re.M)
         # a fault outside every module (a jump to 0) has no module; its offset is then the address itself
         self.exception, self.module, self.offset, self.insn = (
-            (m[1], m[3], int(m[4] or m[2], 16), m[5].split(" | ")[0].strip()) if m else (None,) * 4)
+            (m[1] or "an exception", m[3], int(m[4] or m[2], 16), m[5].split(" | ")[0].strip()) if m else (None,) * 4)
+        # a C++ exception nobody caught: parameter 0 is MSVC's marker, parameter 3 the base of the module that threw it
+        p = dict(re.findall(r"^\s*Parameter\[(\d)\]: 0x([0-9A-Fa-f]+)", text, re.M))
+        self.thrower = None
+        if int(p.get("0", "0"), 16) == 0x19930520 and "3" in p:
+            mods = re.findall(r"^\t(\S+)\s+0x([0-9A-Fa-f]+)\s*$", section(text, "MODULES"), re.M)
+            self.thrower = next((n for n, b in mods if int(b, 16) == int(p["3"], 16)), "an unknown module")
         m = re.search(r"^Access Violation: Tried to (\w+) memory at (0x[0-9A-Fa-f]+)", text, re.M)
         self.access = (m[1], m[2]) if m else None
         self.frames = []  # (index, probable, module, offset)
@@ -330,6 +336,12 @@ def explain(crash, exe_path, html=None, data=None):
         return ["Not explained: the log has no 'Unhandled exception' line."]
     if crash.version != VERSION:
         return [f"Not explained: the log is from Skyrim {crash.version}; the kernel's data is for {VERSION} only."]
+    if crash.thrower:  # nothing for the kernel to trace: the module that threw is the answer
+        import report as page
+        v = page.cxx_exception(crash)
+        if html:
+            page.write_short(html, crash, v)
+        return [re.sub(r"<[^>]+>", "", v)]
     fs = functions()
     first = next((k for k, fr in enumerate(crash.frames) if fr[1] and fr[2] == GAME), None)
     if first is None or crash.base is None:

@@ -6,6 +6,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import crashexplain as c  # noqa: E402
 import gamenames  # noqa: E402
+import history
 import report  # noqa: E402
 import plugins  # noqa: E402
 import struct  # noqa: E402
@@ -143,6 +144,21 @@ class PluginTests(unittest.TestCase):
                          ["Skyrim.esm", "A.esl"])
         raw = (0, "", ['File: "Skyrim.esm"', "Modified by: Skyrim.esm -> Update.esm -> Rocks.esp"])
         self.assertEqual(report.record_plugins(raw), ("Skyrim.esm", "Rocks.esp", ["Skyrim.esm", "Update.esm", "Rocks.esp"]))
+
+    def test_history(self):
+        def log(when, site, plugins, dlls):
+            return (f"CRASH TIME: {when}\nSkyrim SSE v1.6.1170\n\nUnhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x1 {site}\tnop\n\n"
+                    + ("SKSE PLUGINS:\n" + "".join(f"\t{d}\n" for d in dlls) + "\n" if dlls else "")
+                    + ("PLUGINS:\n" + "".join(f"\t[{i:2}]     {p}\n" for i, p in enumerate(plugins)) + "\n" if plugins else ""))
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in (("a", log("2024-01-01 10:00:00", "A.dll+10", ["Skyrim.esm"], ["A.dll", "B.dll"])),
+                               ("b", log("2024-01-01 11:00:00", "A.dll+10", None, ["A.dll", "B.dll"])),
+                               ("c", log("2024-01-01 12:00:00", "SkyrimSE.exe+20", ["Skyrim.esm", "X.esp"], ["B.dll"]))):
+                put(os.path.join(d, name + ".log"), text.encode())
+            out = "\n".join(history.report(history.read([os.path.join(d, n + ".log") for n in "abc"])))
+        self.assertIn("2 x EXCEPTION_ACCESS_VIOLATION at A.dll+10", out)
+        self.assertIn("it stopped after: removed A.dll", out)  # b has no plugin list: no false "added X.esp"
+        self.assertNotIn("X.esp", out.split("1 x")[0])
 
 if __name__ == "__main__":
     unittest.main()

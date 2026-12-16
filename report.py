@@ -172,7 +172,8 @@ def verdict(crash, items, paths, names):
         s, text = crash.patched
         inside = f"lands inside the game's instruction <code>{html.escape(text)}</code>, which starts at {s:x}" if s != crash.offset \
             else f"holds <code>{html.escape(text)}</code> in the game's own file"
-        return (f"The game ran code that is not the game's own. At this address the log shows <code>{html.escape(crash.insn or '')}</code>, "
+        return (f"The game ran code that is not the game's own. At this address the log shows "
+                + (f"<code>{html.escape(crash.insn)}</code>" if crash.insn else "no valid instruction") + ", "
                 f"but the address {inside}. The game's code was changed in memory, almost always by an SKSE plugin "
                 "patching it; a plugin made for a different game version patches the wrong place. The log does not say "
                 "which plugin did it: check that every SKSE plugin is the build for this game version.")
@@ -185,6 +186,18 @@ def verdict(crash, items, paths, names):
                     f"entry it used was empty ({crash.offset:#x}): the object was gone or never set up.")
         return f"The game called address {crash.offset:#x}: a function pointer it used was empty."
     acc = int(crash.access[1], 16) if crash.access else None
+    if crash.exception == "EXCEPTION_SINGLE_STEP":
+        return ("The game stopped on a CPU debug trap (a hardware breakpoint or single step), not on a bug: something set a "
+                "debug breakpoint and nothing was there to handle it. That is a debugger, a trainer or cheat tool, or a mod "
+                "that hooks the game through hardware breakpoints.")
+    if crash.module == GAME and (crash.insn or "").startswith("int3"):
+        return ("The game ran into the filler bytes between two of its functions (int3). It got there by calling through a "
+                "function pointer that points to the wrong place, or by returning to a damaged return address; the call "
+                "stack below shows the code it came from.")
+    if crash.module and ALLOCATORS.match(crash.module):
+        return (f"The crash is inside the memory allocator <b>{html.escape(crash.module)}</b>. The allocator itself is rarely at "
+                "fault: either the code that called it handed it a bad pointer (often a missing check in a mod's hook on that "
+                "code), or some code damaged its records earlier by writing past the end of a block or freeing one twice.")
     if crash.module and crash.module != GAME and not SYSTEM_DLLS.match(crash.module):
         return in_plugin(crash, acc)
     if crash.module and crash.module != GAME and acc is not None and acc < 0x10000:
@@ -258,7 +271,7 @@ def plugin_source(crash):
 
 def in_plugin(crash, acc):
     """The verdict for a crash inside an SKSE plugin's own code."""
-    s = f"The crash is in the SKSE plugin <b>{html.escape(crash.module)}</b>'s own code, not in the game's."
+    s = f"The crash happened in the SKSE plugin <b>{html.escape(crash.module)}</b>'s own code, not in the game's."
     first, mine = plugin_source(crash)
     if first:
         s += f" It was in {html.escape(first)}" + (f", called from the plugin's {html.escape(mine)}" if mine else "") + "."
@@ -267,6 +280,7 @@ def in_plugin(crash, acc):
         v = crash.regs[regs[0]][0]
         what = "null (0): an object that does not exist" if v == 0 else looks(v, crash.base).split(":")[0]
         what = "a value that is " + what if what.startswith("not ") else what
+        what = f"{v:#x}, an address with nothing readable at that spot" if what.startswith(("a normal-looking", "an address inside")) else what
         s += f" It used {regs[0]} as a pointer, and it held {what}."
     elif acc is not None and acc < 0x10000:
         s += " It read through an empty (null) pointer."
@@ -277,8 +291,33 @@ def in_plugin(crash, acc):
             objs.append(ty)
     if objs:
         s += " Objects in its registers: " + ", ".join(html.escape(o) for o in objs[:5]) + "."
-    return s + (" Update the plugin and check that the build is for this game version; if it still crashes, report it to "
+    return s + (" Most often the plugin itself is at fault (a bug, or a build for another game version), but it can also "
+                "crash on bad data that the game or another mod handed it. Update it first; if it still crashes, report it to "
                 "its author with this log.")
+
+
+ALLOCATORS = re.compile(r"(?i)^(tbbmalloc|mimalloc\w*|jemalloc\w*|rpmalloc\w*)\.dll$")
+
+
+def cxx_exception(crash):
+    return (f"A C++ exception was thrown and nothing caught it, so the game closed. It was thrown by "
+            f"<b>{html.escape(crash.thrower)}</b>: that module hit an error it reports this way (a failed check, a missing "
+            "file or a bad value) and did not handle it. Update it; if it still happens, report it to its author with this log.")
+
+
+def write_short(path, crash, v):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(f"<!doctype html><meta charset=utf-8><title>Skyrim crash explained</title><style>{CSS}</style>"
+                f"<h1>Skyrim crash explained</h1><p class=muted>Skyrim SE {html.escape(crash.version or '')}. Built from a "
+                f'Crash Logger SSE log by CrashExplain.</p><div class="verdict"><b>In short:</b> {v}</div>')
+
+
+def writes(crash):
+    """Whether the crashing instruction writes its memory operand."""
+    if crash.access:
+        return crash.access[0] == "write"
+    m = re.match(r"(?:lock )?(\w+)\s+(?:\w+ ptr )?\[", crash.insn or "")
+    return bool(m) and m[1] not in ("cmp", "test", "call", "jmp", "push", "bt", "ucomiss", "comiss")
 
 
 def c_operand_regs(insn):
@@ -292,6 +331,18 @@ def from_value(crash, items, paths):
     if not it and crash.module == GAME:  # no kernel state at the fault: the log's register alone
         r = next((r for r, role in c_operand_regs(crash.insn or "") if role == "address" and r in crash.regs), None)
         it = r and {"reg": r, "raw": crash.regs[r], "w": None}
+    if crash.module == GAME:
+        ops = c_operand_regs(crash.insn or "")
+        idx = next((r for r, role in ops if role == "index" and r in crash.regs), None)
+        if idx and crash.regs[idx][0] >= 0x1000000:
+            iv = crash.regs[idx][0]
+            what = looks(iv).split(":")[0] if not number(iv).startswith("-") else "a negative number"
+            return (f"The index the game used ({idx}) held {iv} ({what}): far past the end of any list, so the entry it "
+                    "read is not real memory. The index was computed wrongly or read from memory that holds something else.")
+        if it and crash.base and crash.base <= it["raw"][0] < crash.base + 0x4000000 and writes(crash):
+            return (f"The game tried to write through {it['reg']}, which points into its own read-only code or constant data "
+                    f"({GAME}+{it['raw'][0] - crash.base:X}). The code was handed a fixed, built-in object instead of one it "
+                    "can change, so it took the wrong object.")
     if not it:
         return None
     v, look = it["raw"][0], looks(it["raw"][0], crash.base)
@@ -396,7 +447,7 @@ def write(path, crash, frames, at_fault, items, short_lines, fname, data=None):
     chain_names = [s.get("from") for p in paths.values() for s in p[0]] + [fn(n) for n in range(len(frames))]
     sysname = gamenames.system(chain_names)
     if sysname:
-        out.append(f"<li>The crash is in the game's <b>{e(sysname)}</b>.</li>")
+        out.append(f"<li>The part of the game it happened in: <b>{e(sysname)}</b>.</li>")
     act = {"read": "reading memory", "write": "writing memory", "execute": "running code"}.get((crash.access or ("",))[0], "running")
     if crash.module is None:
         out.append(f"<li>The game jumped to address <code>{crash.offset:#x}</code>, where there is no code, from "

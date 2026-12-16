@@ -60,19 +60,21 @@ def build(src, exe):
             slots.setdefault(short(r["class"]), {})[int(r["slot"])] = r["name"]
     for r in rows(os.path.join(src, "classes.tsv")):
         at0[short(r["class"])] = [short(b[:-2]) for b in r["bases"].split(";") if b.endswith("@0")]
-    seen = set()
+    seen = {}
     for r in rows(os.path.join(src, "vtables.tsv")):
         if r["index"] != "0" or not r["rva"]:
             continue
         names = {}
         for c in [r["class"]] + at0.get(r["class"], []):
             for s, name in slots.get(c, {}).items():
-                names.setdefault(s, name)
-        for s, name in names.items():
+                names.setdefault(s, (name, c))
+        for s, (name, declarer) in names.items():
             target = qword(int(r["rva"], 16) + 8 * s)
-            if target and base <= target < base + 0x8000000 and target not in seen:
-                seen.add(target)
-                out.append(("N", f"{target - base:x}", f"{r['class']}::{name}"))
+            if target and base <= target < base + 0x8000000:
+                seen.setdefault(target, []).append((r["class"], declarer, name))
+    for target, owners in seen.items():  # shared by several classes: the class that declares the function
+        cls = owners[0][0] if len({o[0] for o in owners}) == 1 else owners[0][1]
+        out.append(("N", f"{target - base:x}", f"{cls}::{owners[0][2]}"))
     os.makedirs(os.path.dirname(TABLE), exist_ok=True)
     with gzip.open(TABLE, "wt", encoding="utf-8", newline="\n") as f:
         for row in out:

@@ -20,7 +20,7 @@ Here: the faulting read indexes the array at `+0x28` of an ActorKnowledge taken 
 with an index that is negative as a 32-bit number. A second log of the same run, which faults in `VCRUNTIME140.dll`,
 shows the same function copying from the same array: two crashes, one cause.
 
-Version 0.5.0.
+Version 0.5.1.
 
 ## Use
 

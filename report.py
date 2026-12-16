@@ -228,7 +228,28 @@ def verdict(crash, items, paths, names):
                 holder = describe_holder(steps, names)
                 return f"{holder} is broken: where its function table belongs there is {look.split(':')[0]}.{causes}"
             return f"The game read {describe_step_place(last, names)} and got something that is not a pointer.{causes}"
-    return None
+    return from_value(crash, items, paths)
+
+
+def from_value(crash, items, paths):
+    """The verdict the log's values alone support, when no traced path gave a better one."""
+    it = next((i for i in items if i["role"] in ("address", "table", "function") and i["raw"]), None)
+    if not it:
+        return None
+    v, look = it["raw"][0], looks(it["raw"][0], crash.base)
+    origin = (" Where it came from is traced below." if it["reg"] in paths else
+              " The kernel could not settle where it came from; the possible sources are listed below." if it["w"] else
+              " The log does not show where it came from.")
+    held = f"The register the game used as a pointer ({it['reg']}) held"
+    if v == 0:
+        return f"The game used an object that does not exist: the register it used as a pointer ({it['reg']}) was null (0).{origin}"
+    if v < 0x10000:
+        return f"{held} the small number {v} where an object's address belongs: the data it came from is not what the game expects.{origin}"
+    if look.startswith("a normal-looking") or look.startswith("an address inside"):
+        return (f"{held} {v:#x}, which looks like an address, but nothing readable was there. Possible causes: the "
+                "object it pointed to is gone, the pointer was written over, or the offset added to it was wrong." + origin)
+    return (f"{held} {look.split(':')[0]}. Possible causes: the object holding it was deleted or written over, another "
+            f"thread was changing it, or the code is treating it as a type it is not.{origin}")
 
 
 def describe_step_place(step, names):
@@ -344,6 +365,13 @@ def write(path, crash, frames, at_fault, items, short_lines, fname, data=None):
                 out.append(f"<li>{s['text']}{value_html(s['raw'], crash.base)}</li>")
             out.append("</ol>")
             if it["raw"] and it["raw"] is not paths[it["reg"]][0][-1]["raw"]:
+                out.append(value_html(it["raw"], crash.base))
+        elif it["w"] and it["w"][0] == "at" and it["role"] != "index":
+            import crashexplain as c
+            alts = c.value_words(it["w"], "function " + fn(it["m"])).split(" or ")
+            out.append("<p>The kernel found more than one possible source and cannot tell which one it was:</p><ul>"
+                       + "".join(f"<li>{e(x)}</li>" for x in alts) + "</ul>")
+            if it["raw"]:
                 out.append(value_html(it["raw"], crash.base))
         elif it["raw"]:
             out.append("<p>A number, not a pointer; the kernel does not trace where numbers are computed.</p>")

@@ -64,7 +64,7 @@ function starts.
 ## Known limits
 
 - Skyrim SE 1.6.1170 only; a log of another version is refused.
-- Crash Logger SSE's log layout (tested with v1-25-0-0).
+- Crash Logger SSE's log layouts (tested with v1-15, v1-24 and v1-25).
 - Integers are not traced: a bad index or count is named as an integer, not followed to where it was computed.
 - A frame whose every path to the call passes an instruction the kernel refuses has no values; the chain stops there.
 - Values in a function without a fact cover only the paths the kernel follows.

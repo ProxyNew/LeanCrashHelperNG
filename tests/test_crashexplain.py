@@ -5,6 +5,8 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import crashexplain as c  # noqa: E402
+import gamenames  # noqa: E402
+import report  # noqa: E402
 
 LOG = """Skyrim SSE v1.6.1170
 CrashLoggerSSE v1-25-0-0
@@ -54,10 +56,19 @@ class Values(unittest.TestCase):
         self.assertEqual(c.chain(v, lambda s: None), (("load", ("image", 0), 0x31a7530), [(None, None), (0x28, None)], 0, None))
 
     def test_looks(self):
-        self.assertIn("decimal point (1 and 1)", c.looks(0x3F8000003F800000))
-        self.assertIn("not a valid address", c.looks(0x1000000900019))
-        self.assertIn("null", c.looks(0))
-        self.assertIn("-249112", c.number(0xFFFC32E8))
+        self.assertIn("decimal point (1 and 1)", report.looks(0x3F8000003F800000))
+        self.assertIn("not a valid address", report.looks(0x1000000900019))
+        self.assertIn("null", report.looks(0))
+        self.assertIn("-249112", report.number(0xFFFC32E8))
+
+    def test_container_types(self):
+        self.assertEqual(gamenames.array_elem("BSTArray<NiPointer<DetectionListener>>"), "NiPointer<DetectionListener>")
+        self.assertEqual(gamenames.pointee("NiPointer<DetectionListener>"), "DetectionListener")
+        self.assertEqual(gamenames.pointee("TESObjectREFR *"), "TESObjectREFR")
+
+    def test_relevant_records(self):
+        text = 'POSSIBLE RELEVANT OBJECTS:\n\tRSP+1E0: (PlayerCharacter*) "Prisoner" [0x00000014] ("Skyrim.esm")\n\tRBP: (TES*)\n\nX:\n'
+        self.assertEqual(report.relevant_records(text), [("PlayerCharacter", "Prisoner", "0x00000014", "Skyrim.esm")])
 
     def test_argument_replaced_by_what_the_caller_passed(self):
         v = c.parse_value("[arg(rcx)+0x28]+0x0")

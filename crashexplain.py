@@ -11,11 +11,11 @@ import argparse
 import bisect
 import os
 import re
-import struct
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)  # -I leaves the script folder off the path; report.py and gamenames.py live here
 KERNEL = os.path.join(HERE, "kernel", "target", "release", "effectkernel.exe" if os.name == "nt" else "effectkernel")
 FUNCTIONS = os.path.join(HERE, "data", "functions-1.6.1170.txt")
 AXIOMS = os.path.join(HERE, "data", "axioms-1170.tsv")
@@ -30,6 +30,7 @@ ARGS = ["rcx", "rdx", "r8", "r9"]
 
 class Crash:
     def __init__(self, text):
+        self.text = text
         self.version = (re.search(r"^Skyrim (?:SSE|VR) v([\d.]+)", text, re.M) or [None, None])[1]
         m = re.search(r'^Unhandled exception "([^"]+)" at 0x([0-9A-Fa-f]+)(?: (\S+)\+([0-9A-Fa-f]+))?\s*(.*)$', text, re.M)
         # a fault outside every module (a jump to 0) has no module; its offset is then the address itself
@@ -301,7 +302,7 @@ def operand_regs(insn):
     return [(r, "index" if k and role == "address" and len(regs) == 2 else role) for k, (r, role) in enumerate(regs)]
 
 
-def explain(crash, exe_path, verbose=False):
+def explain(crash, exe_path, html=None):
     if crash.exception is None:
         return ["Not explained: the log has no 'Unhandled exception' line."]
     if crash.version != VERSION:
@@ -350,7 +351,7 @@ def explain(crash, exe_path, verbose=False):
             e = crash.stack.get(prev["rsp"] + key) if isinstance(key, int) and v.startswith("entry ") else None
             if e:
                 fr["live"][v[6:]] = e
-    return report(crash, frames, at_fault, verbose)
+    return report(crash, frames, at_fault, html)
 
 
 def lift(v, frames, n):
@@ -382,7 +383,7 @@ def key(v):
     return repr(v)
 
 
-def report(crash, frames, at_fault, verbose=False):
+def report(crash, frames, at_fault, html=None):
     # every live value the log shows, under the term it has in the outermost frame it lifts to
     known = {}
     for n, fr in enumerate(frames):
@@ -404,7 +405,11 @@ def report(crash, frames, at_fault, verbose=False):
         w, m, steps = lift(parse_value(frames[0]["vals"][r]), frames, 0)
         items.append({"reg": r, "role": role, "raw": crash.regs.get(r) if at_fault else None, "w": w, "m": m, "hops": [n for n, _ in steps],
                       "path": chain(w, lambda sub, m=m: known.get((m, key(sub))))})
-    return (verbose_text if verbose else short_text)(crash, frames, at_fault, items)
+    lines = short_text(crash, frames, at_fault, items)
+    if html:
+        import report as page
+        page.write(html, crash, frames, at_fault, items, lines, fname)
+    return lines
 
 
 def fname(frames, n, names=None):
@@ -477,242 +482,16 @@ def caveats(frames, name=fname, names=None):
     return out
 
 
-# ---------------------------------------------------------------- the verbose text
-
-def looks(v, base=None):
-    """What a 64-bit value looks like, for a person."""
-    if v == 0:
-        return "null (0): there is no object here"
-    if v < 0x10000:
-        return f"a small number ({v}), not an address"
-    canonical = v < 0x0000800000000000 or v >= 0xFFFF800000000000
-    if canonical and base and base <= v < base + 0x4000000:
-        return f"an address inside {GAME} (code or a global)"
-    if canonical and v < 0x0000800000000000:
-        return "a normal-looking address"
-    hi, lo = v >> 32, v & 0xFFFFFFFF
-    if all(x in (0xDDDDDDDD, 0xFEEEFEEE, 0xCDCDCDCD, 0xBAADF00D, 0xDEADBEEF) for x in (hi, lo)):
-        return "a fill pattern that marks freed or never-set memory"
-    f = [struct.unpack("<f", struct.pack("<I", x))[0] for x in (lo, hi)]
-    if all(x == 0 or 1e-4 < abs(x) < 1e6 for x in f) and any(x != 0 for x in f):
-        return f"two numbers with a decimal point ({f[0]:g} and {f[1]:g}), not an address: the memory holds a different kind of data"
-    b = v.to_bytes(8, "little")
-    if all(32 <= x < 127 for x in b):
-        return f"text ('{b.decode()}'), not an address"
-    return "not a valid address: the memory held something other than a pointer"
-
-
-def number(v):
-    """An integer register's value, for a person."""
-    s32 = v - (1 << 32) if 0x80000000 <= v < (1 << 32) else None
-    s64 = v - (1 << 64) if v >= 1 << 63 else None
-    if s32 is not None or s64 is not None:
-        return f"{s32 if s32 is not None else s64}: a negative number, which is never a valid index or count"
-    return f"{v}"
-
-
-def describe(raw, base):
-    """A live value from the log: its type, what it looks like, and the form lines Crash Logger printed under it."""
-    value, rest, detail = raw
-    what = plain(rest)
-    text = f"{value:#x}" + (f" ({what})" if what and what not in ("void*", "size_t", "char*") else "")
-    if what == "size_t" or not what or what == "void*":
-        text += f": {looks(value, base)}"
-    lines = [d for d in detail if not d.startswith("Flags")][:6]
-    return text, lines
-
-
-def verbose_text(crash, frames, at_fault, items):
-    names = load_names()
-    nm = lambda n: fname(frames, n, names)
-    out = []
-    short = verdict(crash, items, at_fault)
-    if short:
-        out += ["IN SHORT", "  " + short, ""]
-    out.append("WHAT HAPPENED")
-    act = {"read": "reading memory", "write": "writing memory", "execute": "running code"}.get((crash.access or ("",))[0], "running")
-    if crash.module is None:
-        out.append(f"  The game jumped to address {crash.offset:#x}, where there is no code. The address it called "
-                   "through was missing (a null or freed function pointer).")
-    elif at_fault:
-        out.append(f"  The game crashed in its own code, in function {nm(0)}, while {act}.")
-        out.append(f"  The instruction was `{crash.insn}`.")
-    else:
-        out.append(f"  The game crashed inside {crash.module} (`{crash.insn}`) while {act}.")
-        out.append(f"  The nearest game code is function {nm(0)}, which called into it with `{frames[0]['insn']}` at {frames[0]['site']:x}.")
-    if crash.module is None and frames[0]["insn"]:
-        out.append(f"  The jump came from function {nm(0)}: `{frames[0]['insn']}` at {frames[0]['site']:x}.")
-    if crash.access and crash.access[0] != "execute":
-        a = int(crash.access[1], 16)
-        if a == 0xFFFFFFFFFFFFFFFF:
-            out.append("  Windows gives the address as -1 when the address was not valid at all: the pointer held garbage.")
-        elif a < 0x10000:
-            out.append(f"  The address {a:#x} is null plus {a:#x}: the game used a missing object and read field {a:#x} of it.")
-    m = re.match(r"call (?:qword ptr )?\[(\w+)\+0x([0-9A-Fa-f]+)\]", crash.insn or "")
-    if m and at_fault:
-        out.append(f"  It is a call through slot {int(m[2], 16) // 8} of an object's function table (its vtable): "
-                   f"{m[1]} should hold the table's address.")
-    other = []
-    for _, probable, mod, _, _ in crash.frames:
-        if probable and mod not in (GAME, *other):
-            other.append(mod)
-    if other:
-        out.append("  Other modules on the call stack: " + ", ".join(other[:8]) + ".")
-    for it in items:
-        if it["role"] == "argument" and not it["path"] and not it["raw"] and it["w"][0] != "at":
-            continue  # a constant or a number the kernel does not follow: nothing to read here
-        role = {"address": "the address the instruction used", "index": "the index into it",
-                "function": "the address of the function it called", "argument": "an argument the game passed",
-                "table": f"the function table the call at {frames[0]['site']:x} read its target from"}[it["role"]]
-        out.append(f"\nWHERE {it['reg'].upper()} CAME FROM ({role})")
-        if it["raw"]:
-            text, lines = describe(it["raw"], crash.base)
-            if plain(it["raw"][1]) == "size_t" and not it["path"]:
-                text = f"{it['raw'][0]:#x} = {number(it['raw'][0])}"
-            out.append(f"  Its value: {text}")
-            out += [f"      {x}" for x in lines]
-        c = it["path"]
-        if not c:
-            out.append(f"  The kernel says it is {value_words(it['w'], 'function ' + nm(it['m']))}.")
-            continue
-        root, loads, off, rl = c
-        step = 1
-        out.append(f"  {step}. " + root_sentence(root, nm(it["m"]), frames, it))
-        if rl:
-            out += live_lines(rl, crash.base, "     ")
-        for o, lv in loads:
-            step += 1
-            if o is None:
-                s = "The game reads an entry of it, at an offset the code computes (an element of an array or list)."
-            elif o == 0:
-                s = "The game reads its first 8 bytes: for a game object, the address of its function table (vtable)."
-            else:
-                s = f"The game reads the field at +{o:#x} of it."
-            out.append(f"  {step}. {s}")
-            if lv:
-                out += live_lines(lv, crash.base, "     ")
-        if off:
-            out.append(f"  Then the code adds {hexo(off)} to it." if off is not None else "  Then the code adds an offset to it.")
-        if it["hops"]:
-            out.append("  Calls it passed through: " + " <- ".join([nm(0)] + [nm(n) for n in it["hops"]]) + ".")
-    out.append("\nHOW SURE")
-    used = {0} | {n for it in items for n in it["hops"]}
-    lined = sum(1 for fr in frames if fr["rsp"] is not None)
-    unproven = [nm(n) for n in sorted(used) if frames[n]["verdict"][0] == "refused" or "what image" in frames[n]["verdict"][1]]
-    out.append(f"  The steps are the kernel's reading of the game's code; the values are from the log ({lined} of "
-               f"{len(frames)} call-stack frames matched the logged stack).")
-    if unproven:
-        out.append(f"  Not yet fully proven: {', '.join(unproven)}. The path shown is one the code takes; "
-                   "an unchecked call there could also have changed it.")
-    stops = [nm(n) for n, fr in enumerate(frames) if fr["depth"] is None]
-    if stops:
-        out.append(f"  The trail stops at {stops[0]}: the kernel cannot yet follow the code up to its call.")
-    out.append("  Function names come from the Address Library Database, the community's partial naming.")
-    out.append("  Run without -v for the short form with the kernel's full notes.")
-    return out
-
-
-def verdict(crash, items, at_fault):
-    """One sentence for the most telling register: what the game expected and what it found."""
-    if crash.module is None and crash.offset < 0x10000:
-        t = next((it for it in items if it["role"] in ("table", "function")), None)
-        if t:
-            owner_t = typed_owner(t["path"]) if t["path"] else "an object"
-            return (f"The game called a function through {'the function table of ' + owner_t if t['role'] == 'table' else 'a pointer'}, "
-                    f"and the entry it used was {crash.offset:#x} (empty): the object was freed or never set up.")
-        return f"The game called address {crash.offset:#x}: a function pointer it used was empty."
-    neg = next((it for it in items if it["role"] == "index" and it["raw"] and number(it["raw"][0]).startswith("-")), None)
-    base = next((it for it in items if it["role"] == "address" and it["path"] and it["path"][1]), None)
-    if neg and base:
-        o = base["path"][1][-1][0]
-        where = f"the field at +{o:#x}" if o else "a field"
-        return (f"The game read an array held in {where} of {typed_owner(base['path'], skip_last=True)} with a negative index "
-                f"({number(neg['raw'][0]).split(':')[0]}): the index was computed wrongly, or the array changed under it.")
-    for it in items:
-        c, raw = it["path"], it["raw"]
-        if not c or not c[1] or not raw:
-            continue
-        owner_t = typed_owner(c, skip_last=True)
-        o, value = c[1][-1][0], raw[0]
-        field = "its function table (vtable)" if o == 0 else ("an entry" if o is None else f"the field at +{o:#x}")
-        if value == 0:
-            return f"The game followed {field} of {owner_t}, and it was empty (null): the object it should point to does not exist."
-        look = looks(value, crash.base)
-        if "decimal point" in look:
-            return (f"The game expected a pointer in {field} of {owner_t}, but found {look.split(',')[0]}: it is treating "
-                    "the object as a type it is not, or the field was overwritten.")
-        if "not a valid address" in look or "fill pattern" in look:
-            causes = (" Possible causes, which neither the log nor the kernel can tell apart (the kernel assumes objects "
-                      "stay alive): the object was freed and its memory reused, something wrote over it, another thread "
-                      "was changing it, or it is not the type the code expects.")
-            if o == 0:
-                return f"An object reached from {owner_t} has no valid function table where one belongs.{causes}"
-            return f"The game read {field} of {owner_t} and got something that is not a pointer.{causes}"
-    for r, raw in ((it["reg"], it["raw"]) for it in items if it["raw"] and not it["path"]):
-        if raw[0] >= 0x80000000 and plain(raw[1]) == "size_t" and raw[0] < 1 << 32 or raw[0] >= 1 << 63:
-            return f"The index or count in {r} is negative ({number(raw[0]).split(':')[0]}), so the game read outside its data."
-    return None
-
-
-def typed_owner(c, skip_last=False):
-    """The type the log names for the last typed step of a chain (the object a field was read from)."""
-    lives = [c[3]] + [lv for _, lv in c[1]]
-    if skip_last:
-        lives = lives[:-1]
-    typed = [lv for lv in lives if lv and plain(lv[1]) not in ("", "void*", "size_t", "char*")]
-    if not typed:
-        return "an object"
-    t = plain(typed[-1][1]).rstrip("*")
-    return ("an " if t[:1].upper() in "AEIOU" else "a ") + t
-
-
-def root_sentence(p, name, frames, it):
-    if p[0] == "load":
-        return f"It starts at global {p[2]:x} (a fixed place in {GAME}), which holds a pointer." if p[2] is not None else "It starts at a global."
-    if p[0] == "arg":
-        return f"It starts as argument {p[1]} that function {name} was given by its caller."
-    if p[0] == "ret":
-        return f"It starts as {words(p, name)}."
-    return f"It starts at {words(p, name)}."
-
-
-def live_lines(raw, base, pad):
-    text, lines = describe(raw, base)
-    return [f"{pad}value in the log: {text}"] + [f"{pad}  {x}" for x in lines]
-
-
-NAMES_URL = "https://raw.githubusercontent.com/meh321/AddressLibraryDatabase/main/skyrimae.rename"
-
-
-def load_names():
-    """Address Library ID -> name, from the community's database (downloaded into cache/ on first use)."""
-    path = os.path.join(os.path.dirname(CACHE), "skyrimae.rename")
-    if not os.path.exists(path):
-        try:
-            import urllib.request
-            data = urllib.request.urlopen(NAMES_URL, timeout=30).read()
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            open(path, "wb").write(data)
-        except OSError:
-            return {}
-    out = {}
-    for line in open(path, encoding="utf-8", errors="replace"):
-        k = line.split(" ", 1)
-        if len(k) == 2 and k[0].isdigit():
-            out[k[0]] = k[1].strip()
-    return out
-
-
 def main():
     a = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     a.add_argument("log")
     a.add_argument("--exe", default=os.environ.get("CRASHEXPLAIN_EXE"))
-    a.add_argument("-v", "--verbose", action="store_true", help="a longer explanation in sentences, for a person")
+    a.add_argument("--html", metavar="FILE", help="also write the explanation for a person, in game terms, to an HTML page")
     o = a.parse_args()
     if not o.exe:
         sys.exit("give --exe or set CRASHEXPLAIN_EXE to the unpacked SkyrimSE.exe 1.6.1170")
     crash = Crash(open(o.log, encoding="utf-8", errors="replace").read())
-    lines = explain(crash, o.exe, o.verbose)
+    lines = explain(crash, o.exe, o.html)
     print("\n".join(lines))
 
 

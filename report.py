@@ -1,0 +1,351 @@
+"""The crash explained for a person, as one HTML page in the game's and the modder's terms.
+
+The kernel's path (which pointer was read from where) is renamed with CommonLibSSE-NG's class fields and the
+game's singletons (gamenames.py), the log's live values are described ("two decimal numbers, not an address"),
+and the records, plugin files and SKSE plugins near the crash come from the log itself.
+"""
+import html
+import re
+import struct
+
+import gamenames
+
+GAME = "SkyrimSE.exe"
+SYSTEM_DLLS = re.compile(r"(?i)^(kernel32|kernelbase|ntdll|ucrtbase|vcruntime\d*|msvcp\d*|user32|win32u|gdi32|d3d11|dxgi|"
+                         r"xaudio2_\d|combase|nv\w+|amd\w+|igd\w+|skse64_loader)\.(dll|exe)$")
+
+
+# ---------------------------------------------------------------- values
+
+def looks(v, base=None):
+    """What a 64-bit value looks like, for a person."""
+    if v == 0:
+        return "null (0): there is no object here"
+    if v < 0x10000:
+        return f"a small number ({v}), not an address"
+    canonical = v < 0x0000800000000000 or v >= 0xFFFF800000000000
+    if canonical and base and base <= v < base + 0x4000000:
+        return f"an address inside {GAME} (code or a global)"
+    if canonical and v < 0x0000800000000000:
+        return "a normal-looking address"
+    hi, lo = v >> 32, v & 0xFFFFFFFF
+    if all(x in (0xDDDDDDDD, 0xFEEEFEEE, 0xCDCDCDCD, 0xBAADF00D, 0xDEADBEEF) for x in (hi, lo)):
+        return "a fill pattern that marks freed or never-set memory"
+    f = [struct.unpack("<f", struct.pack("<I", x))[0] for x in (lo, hi)]
+    if all(x == 0 or 1e-4 < abs(x) < 1e6 for x in f) and any(x != 0 for x in f):
+        return f"two numbers with a decimal point ({f[0]:g} and {f[1]:g}), not an address"
+    b = v.to_bytes(8, "little")
+    if all(32 <= x < 127 for x in b):
+        return f"text ('{b.decode()}'), not an address"
+    return "not a valid address: the memory held something other than a pointer"
+
+
+def number(v):
+    """An integer register's value, for a person."""
+    s32 = v - (1 << 32) if 0x80000000 <= v < (1 << 32) else None
+    s64 = v - (1 << 64) if v >= 1 << 63 else None
+    if s32 is not None or s64 is not None:
+        return f"{s32 if s32 is not None else s64}: a negative number, which is never a valid index or count"
+    return f"{v}"
+
+
+def plain(rest):
+    m = re.match(r"\(([^)]*)\)", rest or "")
+    return m[1].strip() if m else ""
+
+
+def logged_type(raw):
+    """The class Crash Logger read from a live value's RTTI, or None."""
+    t = plain(raw[1]) if raw else ""
+    t = re.sub(r"^`anonymous namespace'::", "", t).rstrip("*").strip()
+    return t if t and t not in ("void", "size_t", "char", "int", "float") else None
+
+
+def record_lines(raw):
+    """The lines Crash Logger printed under a live value that matter to a modder."""
+    keep = ("Name:", "Full Name:", "EditorID:", "FormID:", "FormType:", "File:", "Modified by:")
+    return [d.strip() for d in (raw[2] if raw else []) if d.strip().startswith(keep)][:7]
+
+
+def cap(s):
+    return s[:1].upper() + s[1:]
+
+
+def a(cls):
+    if not cls:
+        return "an object"
+    return ("an " if cls[:1].upper() in "AEIOU" else "a ") + cls
+
+
+def friendly(cls):
+    p = gamenames.phrase(cls)
+    return f"{cls} ({p})" if p else (cls or "")
+
+
+# ---------------------------------------------------------------- the path in game terms
+
+def game_path(c, names, fn_name):
+    """The kernel's chain as steps a modder can read: which object, which field, what it holds."""
+    root, loads, off, rl = c
+    steps = []
+    t = logged_type(rl)
+    if root[0] == "load" and root[2] is not None and root[2] in names.globals:
+        t = names.globals[root[2]]
+        text = f"The game's {friendly(t)}: one shared object the game keeps at a fixed place."
+    elif root[0] == "load":
+        text = f"A value the game keeps at a fixed place (global {root[2]:x})." if root[2] is not None else "A global value."
+    elif root[0] == "arg":
+        text = f"{cap(a(friendly(t))) if t else 'A value'} that {fn_name} was given to work on."
+    else:
+        text = f"A value {fn_name} got from another function."
+    steps.append({"text": text, "raw": rl, "tech": f"{root[0]} {root[1] if root[0] == 'arg' else ''}".strip()})
+    mode = ("obj", t) if t else ("?", None)
+    listed = None
+    for o, lv in loads:
+        kind, cur = mode
+        nxt, note = ("?", None), None
+        if kind == "obj" and o is not None:
+            f = names.field(cur, o)
+            if f:
+                name, ftype, fkind, pt = f
+                elem = gamenames.array_elem(ftype)
+                if fkind == "ptr" and pt and gamenames.pointee(pt):  # a pointer to an array of pointers (NiTArray storage)
+                    inner = gamenames.pointee(pt)
+                    text = f"It reads <b>{name}</b> of the {cur}: the storage of a list of {friendly(inner)}."
+                    nxt = ("arr", pt)
+                    listed = f"one entry of the {name.split('.')[0]} list of {a(friendly(cur))}"
+                elif fkind in ("ptr", "smartptr"):
+                    text = f"It reads <b>{name}</b> of the {cur}, which points to {a(friendly(pt or gamenames.pointee(ftype)))}."
+                    nxt = ("obj", pt or gamenames.pointee(ftype))
+                elif elem:
+                    text = f"It reads the list <b>{name}</b> of the {cur}: a list of {friendly(gamenames.pointee(elem) or elem)}."
+                    nxt = ("arr", elem)
+                    listed = f"one entry of the {name.split('.')[0]} list of {a(friendly(cur))}"
+                else:
+                    text = f"It reads <b>{name}</b> of the {cur} as a pointer, but CommonLib says that field holds {ftype}, not a pointer."
+                    note = ("mismatch", cur, o, name, ftype)
+            elif o == 0 and cur in names.poly:
+                text = f"It reads the {cur}'s function table (vtable): every game object starts with the address of one."
+                nxt = ("vt", cur)
+            else:
+                text = f"It reads a field at +{o:#x} of the {cur} that CommonLib does not name."
+        elif kind == "arr":
+            p = gamenames.pointee(cur)
+            text = f"It takes one entry of that list: {a(friendly(p)) if p else 'an element'}."
+            nxt = ("obj", p) if p else ("?", None)
+        elif kind == "obj":
+            text = f"It reads an entry of the {cur} at a position the code computes (an element of an array)."
+        elif kind == "vt":
+            text = f"It reads entry {o // 8} of that function table." if o is not None else "It reads an entry of that function table."
+        else:
+            text = f"It reads the pointer at +{o:#x} of that." if o is not None else "It reads an entry at a position the code computes."
+        lt = logged_type(lv)
+        if lt and lt != "void":
+            nxt = ("obj", lt)  # the log's RTTI names the real class, which may be a subclass of CommonLib's
+        steps.append({"text": text, "raw": lv, "tech": f"load at {'+' + hex(o) if o is not None else 'a computed offset'}",
+                      "from": cur, "field": o, "note": note, "mode": nxt[0], "place": listed if kind == "arr" else None})
+        mode = nxt
+    return steps, mode
+
+
+def verdict(crash, items, paths, names):
+    """One sentence: what the game expected and what it found, in game terms."""
+    if crash.module is None and crash.offset < 0x10000:
+        t = next((it for it in items if it["role"] in ("table", "function")), None)
+        if t and t["reg"] in paths:
+            steps, _ = paths[t["reg"]]
+            obj = steps[-2].get("from") if len(steps) > 1 else None
+            return (f"The game called a function through the function table of {a(friendly(obj)) if obj else 'an object'}, and the "
+                    f"entry it used was empty ({crash.offset:#x}): the object was gone or never set up.")
+        return f"The game called address {crash.offset:#x}: a function pointer it used was empty."
+    acc = int(crash.access[1], 16) if crash.access else None
+    if crash.module and crash.module != GAME and acc is not None and acc < 0x10000:
+        return (f"{crash.module} used an object that does not exist: it read +{acc:#x} of an empty (null) pointer. "
+                "What the game handed it is traced below.")
+    neg = next((it for it in items if it["role"] == "index" and it["raw"] and number(it["raw"][0]).startswith("-")), None)
+    base = next((it for it in items if it["role"] == "address" and it["reg"] in paths), None)
+    if neg and base:
+        last = paths[base["reg"]][0][-1]
+        where = describe_step_place(last, names)
+        stream = "BSStream" in where or "NiStream" in where
+        why = (" The game was reading a mesh (.nif) file at the time, so a damaged or wrong-format mesh is the likely cause."
+               if stream else " The index was computed wrongly, or the list changed while it was being read.")
+        return f"The game read {where} with a negative index ({number(neg['raw'][0]).split(':')[0]}).{why}"
+    for it in items:
+        if it["reg"] not in paths or not it["raw"]:
+            continue
+        steps, mode = paths[it["reg"]]
+        last, value = steps[-1], it["raw"][0]
+        if len(steps) < 2:
+            continue
+        look = looks(value, crash.base)
+        if last.get("note") and last["note"][0] == "mismatch":
+            _, cls, o, name, ftype = last["note"]
+            sib = names.siblings_with_pointer(cls, o)
+            more = f" and {len(sib) - 4} more" if len(sib) > 4 else ""
+            expect = (" Types that do keep a pointer there: " + ", ".join(f"{c} ({n})" for c, n in sib[:4]) + more + "." if sib else "")
+            return (f"The code read the {name} field of {a(friendly(cls))} as a pointer, and found {look.split(',')[0]}. "
+                    f"In {a(cls)} that field holds {ftype}, not a pointer, so the code is treating this object as a type "
+                    f"it is not.{expect}")
+        mesh = next((re.search(r'File: "([^"]+\.nif)"', d)[1] for s in steps for d in (s["raw"][2] if s["raw"] else [])
+                     if re.search(r'File: "([^"]+\.nif)"', d)), None)
+        in_mesh = f" The object belongs to the mesh {mesh}; a broken or mismatched copy of that file is a likely source." if mesh else ""
+        if 0 < value < 0x10000:
+            return (f"The game read {describe_step_place(last, names)} expecting a pointer and found the small number "
+                    f"{value}: the data there is not what the game expects.{in_mesh}")
+        if value == 0:
+            return f"The game followed {describe_step_place(last, names)}, and it was empty (null): the object it should point to does not exist."
+        if "not a valid address" in look or "fill pattern" in look:
+            causes = (" The log cannot tell why; possible causes are that the object was deleted while still listed, that "
+                      "something wrote over its memory, that another thread was changing it, or that it is not the "
+                      "type the code expects.")
+            if last.get("mode") == "vt" or last.get("field") == 0:
+                holder = describe_holder(steps, names)
+                return f"{holder} is broken: where its function table belongs there is {look.split(':')[0]}.{causes}"
+            return f"The game read {describe_step_place(last, names)} and got something that is not a pointer.{causes}"
+    return None
+
+
+def describe_step_place(step, names):
+    cls, o = step.get("from"), step.get("field")
+    if step.get("place"):
+        return step["place"]
+    if cls and o is None:
+        return f"an entry of {a(friendly(cls))}"
+    if cls and o is not None:
+        f = names.field(cls, o)
+        if f:
+            return f"the {f[0]} of {a(friendly(cls))}"
+        return f"the field at +{o:#x} of {a(friendly(cls))}"
+    return "a field of an object"
+
+
+def describe_holder(steps, names):
+    """'The placed object in the NavMeshObstacleManager's pendingRefs list' for the object a broken step read."""
+    obj = steps[-1].get("from")
+    if len(steps) >= 3 and steps[-2].get("mode") == "obj" and steps[-3].get("mode") == "arr":
+        lst = steps[-3]
+        f = names.field(lst["from"], lst["field"]) if lst.get("from") and lst.get("field") is not None else None
+        if f:
+            return f"{cap(a(friendly(obj)))} in the {lst['from']}'s {f[0]} list"
+    return cap(a(friendly(obj))) if obj else "An object"
+
+
+# ---------------------------------------------------------------- the page
+
+CSS = """body{font:15px/1.5 system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#222}
+h1{font-size:1.5rem}h2{font-size:1.15rem;margin-top:2rem;border-bottom:1px solid #ddd}h3{font-size:1rem}
+.verdict{background:#fff4e5;border-left:4px solid #e8890c;padding:.8rem 1rem;font-size:1.05rem}
+.val{color:#555;font-size:.9rem;margin:.2rem 0 .6rem}.rec{color:#444;font-size:.85rem;margin-left:1rem}
+.tech{color:#999;font-size:.8rem}code{background:#f3f3f3;padding:0 .2rem}table{border-collapse:collapse}
+td,th{padding:.15rem .6rem;border-bottom:1px solid #eee;text-align:left;font-size:.9rem}
+details pre{background:#f6f6f6;padding:.8rem;overflow-x:auto;font-size:.8rem}.muted{color:#777}"""
+
+
+def relevant_records(text):
+    """Records Crash Logger found near the crash: (type, name, form ID, file)."""
+    out = []
+    for m in re.finditer(r'^\t\S+: \(([^)]+)\)\s*(?:"([^"]*)")?\s*(?:\[(0x[0-9A-F]+)\])?\s*(?:\("([^"]+)"\))?', section(text, "POSSIBLE RELEVANT OBJECTS"), re.M):
+        if m[3] or m[2]:
+            row = (m[1].rstrip("*"), m[2] or "", m[3] or "", m[4] or "")
+            if row not in out:
+                out.append(row)
+    return out
+
+
+def section(text, title):
+    m = re.search(r"^" + re.escape(title) + r".*?:\s*$(.*?)(?=^\S|\Z)", text, re.M | re.S)
+    return m[1] if m else ""
+
+
+def value_html(raw, base, integer=False):
+    if not raw:
+        return ""
+    v = raw[0]
+    what = number(v) if integer else looks(v, base)
+    t = logged_type(raw)
+    head = f"Value in the log: <code>{v:#x}</code>" + (f", {html.escape(friendly(t))}" if t else f": {html.escape(what)}")
+    recs = "".join(f'<div class="rec">{html.escape(x)}</div>' for x in record_lines(raw))
+    return f'<div class="val">{head}</div>{recs}'
+
+
+def write(path, crash, frames, at_fault, items, short_lines, fname):
+    names = gamenames.Names()
+    fn = lambda n: names.function(frames[n]["f"], frames[n]["id"]) or f"function {frames[n]['f']:x}"
+    paths = {it["reg"]: game_path(it["path"], names, fn(it["m"])) for it in items if it["path"]}
+    e = html.escape
+    out = [f"<!doctype html><meta charset=utf-8><title>Skyrim crash explained</title><style>{CSS}</style>",
+           "<h1>Skyrim crash explained</h1>",
+           f'<p class=muted>{e(crash.exception or "")} in Skyrim SE {e(crash.version or "")}. '
+           "Built from a Crash Logger SSE log by CrashExplain.</p>"]
+    v = verdict(crash, items, paths, names)
+    if v:
+        out.append(f'<div class="verdict"><b>In short:</b> {v}</div>')
+
+    out.append("<h2>What the game was doing</h2><ul>")
+    chain_names = [s.get("from") for p in paths.values() for s in p[0]] + [fn(n) for n in range(len(frames))]
+    sysname = gamenames.system(chain_names)
+    if sysname:
+        out.append(f"<li>The crash is in the game's <b>{e(sysname)}</b>.</li>")
+    act = {"read": "reading memory", "write": "writing memory", "execute": "running code"}.get((crash.access or ("",))[0], "running")
+    if crash.module is None:
+        out.append(f"<li>The game jumped to address <code>{crash.offset:#x}</code>, where there is no code, from "
+                   f"<b>{e(fn(0))}</b>.</li>")
+    elif at_fault:
+        out.append(f"<li>It crashed in the game's own code, in <b>{e(fn(0))}</b>, while {act}.</li>")
+    else:
+        out.append(f"<li>It crashed inside <b>{e(crash.module)}</b> while {act}. The game code that called into it is "
+                   f"<b>{e(fn(0))}</b>.</li>")
+    if len(frames) > 1:
+        out.append("<li>How the game got there (innermost first): " + " &larr; ".join(e(fn(n)) for n in range(min(len(frames), 6))) + "</li>")
+    out.append("</ul>")
+
+    for it in items:
+        if it["role"] == "argument" and not it["path"] and not it["raw"]:
+            continue
+        role = {"address": "the address the crashing instruction used", "index": "the index into it",
+                "function": "the function it called", "argument": f"a value the game passed into {crash.module}",
+                "table": "the function table the call went through"}[it["role"]]
+        out.append(f"<h2>Where {e(role)} came from</h2>")
+        if it["reg"] in paths:
+            out.append("<ol>")
+            for s in paths[it["reg"]][0]:
+                out.append(f"<li>{s['text']}{value_html(s['raw'], crash.base)}</li>")
+            out.append("</ol>")
+            if it["raw"] and it["raw"] is not paths[it["reg"]][0][-1]["raw"]:
+                out.append(value_html(it["raw"], crash.base))
+        elif it["raw"]:
+            out.append("<p>A number, not a pointer; the kernel does not trace where numbers are computed.</p>")
+            out.append(value_html(it["raw"], crash.base, integer=True))
+        else:
+            out.append("<p class=muted>The kernel could not follow this value back to an object.</p>")
+
+    out.append("<h2>Mods and records near the crash</h2>")
+    dlls = []
+    for _, probable, mod, _, _ in crash.frames:
+        if probable and mod != GAME and mod not in dlls and not SYSTEM_DLLS.match(mod):
+            dlls.append(mod)
+    out.append("<p>SKSE plugins and other DLLs on the call stack: " + (", ".join(f"<b>{e(d)}</b>" for d in dlls) or "none") + ".</p>")
+    recs = relevant_records(crash.text)
+    if recs:
+        out.append("<p>Records and objects Crash Logger found nearby (they may or may not be involved):</p><table>"
+                   "<tr><th>What</th><th>Name</th><th>Form ID</th><th>Plugin</th></tr>")
+        for t, n, fid, f in recs[:12]:
+            out.append(f"<tr><td>{e(friendly(t))}</td><td>{e(n)}</td><td>{e(fid)}</td><td>{e(f)}</td></tr>")
+        out.append("</table>")
+
+    out.append("<h2>How sure is this</h2><ul>")
+    lined = sum(1 for fr in frames if fr["rsp"] is not None)
+    out.append(f"<li>The steps are read from the game's code by the EffectMap kernel; the values are the log's. "
+               f"{lined} of {len(frames)} game functions on the call stack matched the logged stack.</li>")
+    used = {0} | {n for it in items for n in it["hops"]}
+    unproven = [fn(n) for n in sorted(used) if frames[n]["verdict"][0] == "refused" or "what image" in frames[n]["verdict"][1]]
+    if unproven:
+        out.append(f"<li>Not fully proven yet: {e(', '.join(unproven))}. The path shown is one the code takes; an unchecked "
+                   "call there could also have changed the value.</li>")
+    out.append("<li>The kernel assumes objects stay alive while used, so it shows where a bad value was read, not who broke it.</li>")
+    out.append("<li>Field and class names come from CommonLibSSE-NG, function names from it and the Address Library Database; "
+               "both are community reverse engineering and can be wrong.</li></ul>")
+    out.append("<details><summary>Technical details</summary><pre>" + e("\n".join(short_lines)) + "</pre></details>")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")

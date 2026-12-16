@@ -20,18 +20,28 @@ Here: the faulting read indexes the array at `+0x28` of an ActorKnowledge taken 
 with an index that is negative as a 32-bit number. A second log of the same run, which faults in `VCRUNTIME140.dll`,
 shows the same function copying from the same array: two crashes, one cause.
 
-Version 0.2.0.
+Version 0.3.0.
 
 ## Use
 
 ```
-python -I crashexplain.py <crash log> --exe <unpacked SkyrimSE.exe 1.6.1170> [-v]
+python -I crashexplain.py <crash log> --exe <unpacked SkyrimSE.exe 1.6.1170> [--html <page.html>]
 ```
 
-`-v` writes the explanation in sentences for a person: a one-line verdict (what the game expected and what it found),
-what happened, each step of where the bad value came from with the log's values described ("two decimal numbers, not
-an address", "a negative number"), and how sure the steps are. Function names come from the community's Address
-Library Database, downloaded into `cache/` on the first `-v` run.
+`--html` also writes the explanation for a person as one page, in the game's and a modder's terms: a one-line verdict
+(what the game expected and what it found), the game system the crash is in, each step of where the bad value came
+from named by the game's own classes and fields ("the list pendingRefs of the NavMeshObstacleManager: a list of placed
+objects"), the log's values described ("two decimal numbers, not an address"), the SKSE plugins on the call stack, the
+records and plugin files Crash Logger found nearby, and how sure the steps are. The kernel's own notes sit under
+"Technical details".
+
+The names need two tables in `cache/`, neither shipped here:
+
+- `game-names.tsv.gz`: class fields, which class a global holds and function names, built from CommonLibSSE-NG
+  (GPL-3.0) as extracted by EffectMap: `python -I gamenames.py <EffectMap>/out/commonlib <unpacked SkyrimSE.exe>`.
+  Without it the page still renders, with offsets instead of field names.
+- `skyrimae.rename`: the Address Library Database's community function names (no stated licence), downloaded on the
+  first `--html` run.
 
 `--exe` may be left out when `CRASHEXPLAIN_EXE` names the executable. It must be the unpacked one (the Steam executable
 is encrypted on disk; Steamless unpacks it). The first run checks the whole game once (about a minute) and keeps every
@@ -68,7 +78,9 @@ function starts.
 - Integers are not traced: a bad index or count is named as an integer, not followed to where it was computed.
 - A frame whose every path to the call passes an instruction the kernel refuses has no values; the chain stops there.
 - Values in a function without a fact cover only the paths the kernel follows.
-- Globals are named by rva only; function names (with `-v`) are the Address Library Database's partial names.
+- A global is named only when EffectMap's memory dump saw it hold an object; others show by rva.
+- Field names cover the classes CommonLibSSE-NG lays out; a field it does not name shows by offset. Both name sources
+  are community reverse engineering and can be wrong.
 - The verdict line covers a few patterns (null, two floats, an invalid address read as a function table, a negative
   index, a call to 0); other crashes get the steps without a verdict.
 - A call stack is followed only through probable game frames in an unbroken run from the first one.

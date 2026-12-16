@@ -499,7 +499,7 @@ def looks(v, base=None):
     b = v.to_bytes(8, "little")
     if all(32 <= x < 127 for x in b):
         return f"text ('{b.decode()}'), not an address"
-    return "not a valid address: the memory held something other than a pointer (often freed or overwritten memory)"
+    return "not a valid address: the memory held something other than a pointer"
 
 
 def number(v):
@@ -642,10 +642,12 @@ def verdict(crash, items, at_fault):
             return (f"The game expected a pointer in {field} of {owner_t}, but found {look.split(',')[0]}: it is treating "
                     "the object as a type it is not, or the field was overwritten.")
         if "not a valid address" in look or "fill pattern" in look:
+            causes = (" Possible causes, which neither the log nor the kernel can tell apart (the kernel assumes objects "
+                      "stay alive): the object was freed and its memory reused, something wrote over it, another thread "
+                      "was changing it, or it is not the type the code expects.")
             if o == 0:
-                return (f"An object reached from {owner_t} has no valid function table: it was most likely freed "
-                        "while something still held it.")
-            return f"The game read {field} of {owner_t} and got garbage instead of a pointer: freed or overwritten memory."
+                return f"An object reached from {owner_t} has no valid function table where one belongs.{causes}"
+            return f"The game read {field} of {owner_t} and got something that is not a pointer.{causes}"
     for r, raw in ((it["reg"], it["raw"]) for it in items if it["raw"] and not it["path"]):
         if raw[0] >= 0x80000000 and plain(raw[1]) == "size_t" and raw[0] < 1 << 32 or raw[0] >= 1 << 63:
             return f"The index or count in {r} is negative ({number(raw[0]).split(':')[0]}), so the game read outside its data."

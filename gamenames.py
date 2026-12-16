@@ -1,7 +1,12 @@
 """Game-side names for a crash: class fields, singletons and function names in the game's own terms.
 
-Build once per game version from EffectMap's CommonLibSSE-NG tables (GPL-3.0, so the result stays in cache/ and is not
-shipped):  python -I gamenames.py <EffectMap out/commonlib> <unpacked SkyrimSE.exe>
+Build once for 1.6.1170 from EffectMap's CommonLibSSE-NG tables (GPL-3.0, so the result stays in cache/ and is not
+shipped):  python -I gamenames.py <EffectMap out/commonlib> <unpacked SkyrimSE.exe 1.6.1170> <CommonLibSSE-NG include>
+The include folder gives the members and bases CommonLib places per runtime (its RUNTIME_DATA and RUNTIME_CAST
+accessors and RelocateMember calls); Names(version) puts them at that version's offset.
+then carry it to another version:  python -I gamenames.py carry <version> <map.tsv>
+map.tsv: one row per matched item, "<AE ID or -> <1.6.1170 RVA> <the version's RVA>" (hex RVAs, tab-separated), from
+a function and data matcher such as CreationKitMcp's version_map. Class layouts are taken as 1.6.1170's.
 """
 import gzip
 import os
@@ -10,7 +15,12 @@ import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TABLE = os.path.join(HERE, "cache", "game-names.tsv.gz")
+BASE = "1.6.1170"
+SE_IDS = ("1.5.97", "1.4.15")  # logs that give SE Address Library IDs, which the AE names file does not use
+
+
+def table(version):
+    return os.path.join(HERE, "cache", version, "game-names.tsv.gz")
 RENAME = os.path.join(HERE, "cache", "skyrimae.rename")
 RENAME_URL = "https://raw.githubusercontent.com/meh321/AddressLibraryDatabase/main/skyrimae.rename"
 
@@ -26,8 +36,77 @@ def short(cls):
     return re.sub(r"\bRE::", "", cls)
 
 
-def build(src, exe):
-    """Fields (F), bases (B), what a global holds (G) and function names (N), one row each."""
+ACCESSOR = re.compile(r"\b((?:RUNTIME|VR|SE|AE)_[A-Z_]*ACCESSOR[A-Z_]*)\(([^;]*?)\)\s*;")
+HANDWRITTEN = re.compile(r"\b(\w+)\(\)\s*(?:const\s*)?(?:noexcept\s*)?\{[^{}]*?RelocateMember(IfNewer)?<([^;]*?)>\(([^;]*?)\)\s*;")
+# macro -> (kind, rule, index of the first rule argument); a rule's arguments are the version gate and offsets
+FORMS = {"RUNTIME_DATA_ACCESSOR": ("S", "pair", 1), "RUNTIME_DATA_ACCESSOR_EX": ("S", "pair", 2),
+         "RUNTIME_DATA_ACCESSOR_VERSIONED": ("S", "gate", 1), "RUNTIME_DATA_ACCESSOR_VERSIONED_EX": ("S", "gate", 2),
+         "RUNTIME_DATA_ACCESSOR_VERSIONED_OPTIONAL_EX": ("S", "from", 2), "VR_RUNTIME_DATA_ACCESSOR": ("S", "vr", 2),
+         "VR_ONLY_POINTER_ACCESSOR": ("S", "vr", 2), "SE_ONLY_POINTER_ACCESSOR": ("S", "se", 2),
+         "AE_ONLY_POINTER_ACCESSOR": ("S", "ae", 2), "AE_ONLY_POINTER_ACCESSOR_VERSIONED": ("S", "aefrom", 2),
+         "RUNTIME_MEMBER_ACCESSOR_VERSIONED": ("S", "member", 2), "RUNTIME_CAST_ACCESSOR": ("B", "pair", 2),
+         "RUNTIME_CAST_ACCESSOR_VERSIONED": ("B", "gate", 2), "RUNTIME_CAST_ACCESSOR_VERSIONED_VR": ("B", "member", 2)}
+
+
+def ver(text):
+    """(1, 6, 640) from '1.6.640' or 'SKSE::RUNTIME_SSE_1_6_640'."""
+    return tuple(int(x) for x in re.findall(r"\d+", text.split("RUNTIME_")[-1])[-3:])
+
+
+def offset(version, rule):
+    """Where a per-runtime member sits in version (a 'x.y.z' text), or None when that runtime has none."""
+    r = rule.split(",")
+    v, vr = ver(version), version == "1.4.15"
+    ae = not vr and v >= (1, 6, 317)
+    n = lambda k: int(r[k], 0)
+    if r[0] == "pair":
+        return n(2) if vr else n(1)
+    if r[0] == "gate":
+        return n(2) if v < ver(r[1]) else n(3)
+    if r[0] == "member":
+        return (n(2) if v < ver(r[1]) else n(4)) if ae else n(3) if vr else n(2)
+    if r[0] == "from":
+        return n(2) if not vr and v >= ver(r[1]) else None
+    if r[0] == "aefrom":
+        return n(2) if ae and v >= ver(r[1]) else None
+    return n(1) if {"vr": vr, "se": not vr, "ae": ae}[r[0]] else None
+
+
+def relocated(src, include):
+    """One R row per member or base CommonLib places per runtime: (class, kind, type, name, rule)."""
+    out = []
+    for r in rows(os.path.join(src, "relocated.tsv")):
+        f = os.path.join(include, r["header"].split(":")[0])
+        if not os.path.exists(f):
+            continue
+        text, cls = open(f, encoding="utf-8", errors="replace").read(), short(r["class"])
+        for m in ACCESSOR.finditer(text):
+            a = [x.strip() for x in m[2].split(",")]
+            form = FORMS.get(m[1])
+            func = a[1] if form and form[2] == 2 else "GetRuntimeData"
+            if form and a[0] == r["type"] and func == r["accessor"]:
+                rule = ",".join([form[1]] + a[form[2]:])
+                out.append(("R", cls, form[0], short(a[0]), re.sub(r"^(Get|As)", "", func), rule))
+                break
+        else:
+            for m in HANDWRITTEN.finditer(text):
+                a = [x.strip() for x in m[4].split(",")]
+                if m[1] == r["accessor"]:
+                    rule = ("gate," + a[0] + "," + ",".join(a[2:])) if m[2] else "pair," + ",".join(a[1:] if len(a) > 2 else a[1:] * 2)
+                    out.append(("R", cls, "S", short(m[3]), re.sub(r"^(Get|As)", "", m[1]), rule))
+                    break
+    good = []
+    for row in out:  # offsets must be numbers (a few use named constants)
+        try:
+            offset("1.6.1170", row[5]), offset("1.5.97", row[5]), offset("1.4.15", row[5])
+            good.append(row)
+        except (ValueError, IndexError):
+            pass
+    return good
+
+
+def build(src, exe, include):
+    """Fields (F), bases (B), per-runtime members (R), what a global holds (G) and function names (N), one row each."""
     img = open(exe, "rb").read()
     pe = struct.unpack_from("<I", img, 0x3C)[0]
     nsec, optsize = struct.unpack_from("<H", img, pe + 6)[0], struct.unpack_from("<H", img, pe + 20)[0]
@@ -53,6 +132,7 @@ def build(src, exe):
                 out.append(("G", r["rva"][2:], m[1]))
     for r in rows(os.path.join(src, "funcs.tsv")):
         out.append(("N", r["rva"], f"{short(r['class'])}::{r['name']}"))
+    out += relocated(src, include)
     # a virtual's name comes from the class that declares it: the class itself or a base at offset 0
     slots, at0 = {}, {}
     for r in rows(os.path.join(src, "virtuals.tsv")):
@@ -75,8 +155,8 @@ def build(src, exe):
     for target, owners in seen.items():  # shared by several classes: the class that declares the function
         cls = owners[0][0] if len({o[0] for o in owners}) == 1 else owners[0][1]
         out.append(("N", f"{target - base:x}", f"{cls}::{owners[0][2]}"))
-    os.makedirs(os.path.dirname(TABLE), exist_ok=True)
-    with gzip.open(TABLE, "wt", encoding="utf-8", newline="\n") as f:
+    os.makedirs(os.path.dirname(table(BASE)), exist_ok=True)
+    with gzip.open(table(BASE), "wt", encoding="utf-8", newline="\n") as f:
         for row in out:
             f.write("\t".join(row) + "\n")
     return len(out)
@@ -142,10 +222,11 @@ def pointee(t):
 
 
 class Names:
-    def __init__(self):
+    def __init__(self, version=BASE):
         self.fields, self.bases, self.poly, self.globals, self.funcs = {}, {}, set(), {}, {}
-        if os.path.exists(TABLE):
-            with gzip.open(TABLE, "rt", encoding="utf-8") as f:
+        moved = []
+        if os.path.exists(table(version)):
+            with gzip.open(table(version), "rt", encoding="utf-8") as f:
                 for line in f:
                     r = line.rstrip("\n").split("\t")
                     if r[0] == "F":
@@ -156,12 +237,34 @@ class Names:
                         self.bases[r[1]] = [(b.rsplit("@", 1)[0], int(b.rsplit("@", 1)[1])) for b in r[3].split(";") if "@" in b]
                     elif r[0] == "G":
                         self.globals[int(r[1], 16)] = r[2]
+                    elif r[0] == "R":
+                        moved.append(r[1:])
                     else:
                         self.funcs.setdefault(int(r[1], 16), r[2])
-        self.ids = load_rename()
-
-    def have(self):
-        return bool(self.fields)
+        self.ids = {} if version in SE_IDS else load_rename()  # SE versions get the names carried into the table
+        for cls, kind, t, name, rule in moved:  # the table holds 1.6.1170's layout; move these to version's
+            old, new = offset(BASE, rule), offset(version, rule)
+            if kind == "B":
+                for k, bs in self.bases.items():
+                    at = 0 if k == cls else next((o for b, o in bs if b == cls), None)
+                    if at is None:
+                        continue
+                    shift = {(x, at + old + rel) for x, rel in [(t, 0)] + self.bases.get(t, [])} if old is not None else set()
+                    bs[:] = [p for p in bs if p not in shift]
+                    if new is not None:
+                        bs += [(x, at + new + rel) for x, rel in [(t, 0)] + self.bases.get(t, [])]
+                continue
+            inner = self.fields.get(f"{cls}::{t}") or self.fields.get(t) or []
+            size = max((o + s for o, s, *_ in inner), default=8)
+            if old is not None and old != new:  # 1.6.1170's copy of the member's fields, in place
+                self.fields[cls] = [x for x in self.fields.get(cls, []) if not old <= x[0] < old + size]
+            if new is None or (old == new and inner):
+                continue
+            if inner:  # flat, as 1.6.1170's table has them
+                self.fields.setdefault(cls, []).extend((new + o,) + tuple(rest) for o, *rest in inner)
+            else:
+                kind_ = "ptr" if t.endswith("*") else "value"
+                self.fields.setdefault(cls, []).append((new, size, name[0].lower() + name[1:], t, kind_, pointee(t) or ""))
 
     def function(self, rva, fid):
         """A function's name: CommonLib's, else the Address Library Database's (its *_ guesses made readable)."""
@@ -176,12 +279,12 @@ class Names:
     def field(self, cls, off, depth=0):
         """The field of cls that starts at off -> (name, type, kind, pointee); looks through bases and nested structs."""
         for o, size, name, t, kind, pt in self.fields.get(cls, []):
-            if o == off:
-                return name, t, kind, pt
-            if o < off < o + size and kind == "value" and depth < 4:
+            if o <= off < o + size and kind == "value" and depth < 4:  # a nested struct's own member, even at its start
                 inner = self.field(t, off - o, depth + 1)
                 if inner:
                     return (f"{name}.{inner[0]}",) + inner[1:]
+            if o == off:
+                return name, t, kind, pt
         for b, bo in self.bases.get(cls, []):
             if depth < 6 and bo <= off:
                 found = self.field(b, off - bo, depth + 1)
@@ -219,7 +322,36 @@ def load_rename():
     return out
 
 
+def carry(version, mapfile):
+    """The 1.6.1170 table with its globals and function names moved to the version's addresses, then the Address
+    Library Database's names by AE ID (CommonLib's come first and win)."""
+    ids, rvas = {}, {}
+    for line in open(mapfile, encoding="utf-8"):
+        aeid, old, new = line.split()
+        rvas[int(old, 16)] = int(new, 16)
+        if aeid != "-":
+            ids[aeid] = int(new, 16)
+    out = []
+    with gzip.open(table(BASE), "rt", encoding="utf-8") as f:
+        for line in f:
+            r = line.rstrip("\n").split("\t")
+            if r[0] in ("G", "N"):
+                new = rvas.get(int(r[1], 16))
+                if new is None:
+                    continue
+                r[1] = f"{new:x}"
+            out.append(r)
+    out += [("N", f"{ids[k]:x}", v) for k, v in load_rename().items() if k in ids]
+    os.makedirs(os.path.dirname(table(version)), exist_ok=True)
+    with gzip.open(table(version), "wt", encoding="utf-8") as f:
+        f.writelines("\t".join(r) + "\n" for r in out)
+    return len(out)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) == 4 and sys.argv[1] == "carry":
+        print(f"{carry(sys.argv[2], sys.argv[3])} rows written to {table(sys.argv[2])}")
+    elif len(sys.argv) == 4:
+        print(f"{build(sys.argv[1], sys.argv[2], sys.argv[3])} rows written to {table(BASE)}")
+    else:
         sys.exit(__doc__)
-    print(f"{build(sys.argv[1], sys.argv[2])} rows written to {TABLE}")

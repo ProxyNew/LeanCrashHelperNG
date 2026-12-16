@@ -1,0 +1,299 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "common",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_CXX_FLAGS": "$env{PROJECT_PLATFORM_FLAGS} $env{PROJECT_TEXT_FLAGS} $env{PROJECT_COMPILER_FLAGS} $penv{CXX_FLAGS}"
+      },
+      "errors": {
+        "deprecated": true
+      },
+      "warnings": {
+        "deprecated": true,
+        "dev": true
+      },
+      "vendor": {
+        "microsoft.com/VisualStudioSettings/CMake/1.0": {
+          "intelliSenseMode": "windows-msvc-x64",
+          "enableMicrosoftCodeAnalysis": true,
+          "enableClangTidyCodeAnalysis": true
+        }
+      }
+    },
+    {
+      "name": "architecture-x64",
+      "hidden": true,
+      "environment": {
+        "PROJECT_ARCHITECTURE": "x64"
+      }
+    },
+    {
+      "name": "buildtype-debug",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "buildtype-release",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "buildtype-relwithdebinfo",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "/Zi /O2 /Ob2 /DNDEBUG -flto=thin"
+      }
+    },
+    {
+      "name": "packaging-vcpkg-windows",
+      "hidden": true,
+      "cacheVariables": {
+        "USE_VCPKG": "ON",
+        "VCPKG_HOST_TRIPLET": "x64-windows-static-md",
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-md"
+      }
+    },
+    {
+      "name": "platform-win32",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL"
+      },
+      "environment": {
+        "PROJECT_PLATFORM_FLAGS": "-DWIN32_LEAN_AND_MEAN -DNOMINMAX",
+        "PROJECT_PLATFORM": "windows"
+      }
+    },
+    {
+      "name": "platform-win32-unicode",
+      "hidden": true,
+      "inherits": "platform-win32",
+      "environment": {
+        "PROJECT_TEXT_FLAGS": "-DUNICODE -D_UNICODE"
+      }
+    },
+    {
+      "name": "generator-ninja",
+      "hidden": true,
+      "generator": "Ninja"
+    },
+    {
+      "name": "compiler-linux-clangcl",
+      "hidden": true,
+      "environment": {
+        "PROJECT_COMPILER": "clang-cl",
+        "PROJECT_COMPILER_FLAGS": "/permissive- /EHsc /W4 /WX /bigobj -Wno-overloaded-virtual -Wno-delete-non-abstract-non-virtual-dtor -Wno-inconsistent-missing-override -Wno-reinterpret-base-class -Wno-nonportable-include-path -Wno-deprecated-copy-with-user-provided-copy -Wno-invalid-offsetof -Wno-switch -Wno-unused-command-line-argument -Wno-deprecated-volatile -Wno-unused-private-field -fwrapv -fno-strict-aliasing -Wuninitialized -Wconditional-uninitialized -Wstrict-aliasing -Wno-error=uninitialized -Wno-error=conditional-uninitialized"
+      }
+    },
+    {
+      "name": "compiler-windows-msvc",
+      "hidden": true,
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "cl",
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "/Zi /O2 /Ob2 /DNDEBUG"
+      },
+      "environment": {
+        "PROJECT_COMPILER": "msvc",
+        "PROJECT_COMPILER_FLAGS": "/permissive- /Zc:preprocessor /EHsc /MP /W4 /WX /external:anglebrackets /external:W0 /bigobj"
+      }
+    },
+    {
+      "name": "compiler-windows-clangcl",
+      "hidden": true,
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "inherits": "compiler-linux-clangcl",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang-cl",
+        "CMAKE_CXX_COMPILER": "clang-cl"
+      }
+    },
+    {
+      "name": "runtimes-all",
+      "hidden": true
+    },
+    {
+      "name": "runtimes-vr",
+      "hidden": true,
+      "cacheVariables": {
+        "ENABLE_SKYRIM_AE": "OFF",
+        "ENABLE_SKYRIM_SE": "OFF",
+        "ENABLE_SKYRIM_VR": "ON"
+      }
+    },
+    {
+      "name": "runtimes-flatrim",
+      "hidden": true,
+      "cacheVariables": {
+        "ENABLE_SKYRIM_VR": "OFF"
+      }
+    },
+    {
+      "name": "runtimes-se",
+      "hidden": true,
+      "cacheVariables": {
+        "ENABLE_SKYRIM_AE": "OFF",
+        "ENABLE_SKYRIM_VR": "OFF"
+      }
+    },
+    {
+      "name": "runtimes-ae",
+      "hidden": true,
+      "cacheVariables": {
+        "ENABLE_SKYRIM_SE": "OFF",
+        "ENABLE_SKYRIM_VR": "OFF"
+      }
+    },
+    {
+      "name": "runtimes-pre-ae",
+      "hidden": true,
+      "cacheVariables": {
+        "ENABLE_SKYRIM_AE": "OFF"
+      }
+    },
+    {
+      "name": "runtimes-current",
+      "hidden": true,
+      "cacheVariables": {
+        "ENABLE_SKYRIM_SE": "OFF"
+      }
+    },
+    {
+      "name": "build-debug-windows-msvc-flatrim",
+      "inherits": [
+        "compiler-windows-msvc",
+        "buildtype-debug",
+        "architecture-x64",
+        "platform-win32-unicode",
+        "generator-ninja",
+        "packaging-vcpkg-windows",
+        "runtimes-flatrim",
+        "common"
+      ],
+      "binaryDir": "${sourceDir}/build/debug-windows-msvc-flatrim"
+    },
+    {
+      "name": "build-relwithdebinfo-windows-msvc-flatrim",
+      "inherits": [
+        "compiler-windows-msvc",
+        "buildtype-relwithdebinfo",
+        "architecture-x64",
+        "platform-win32-unicode",
+        "generator-ninja",
+        "packaging-vcpkg-windows",
+        "runtimes-flatrim",
+        "common"
+      ],
+      "binaryDir": "${sourceDir}/build/relwithdebinfo-windows-msvc-flatrim"
+    },
+    {
+      "name": "build-relwithdebinfo-windows-msvc-vr",
+      "inherits": [
+        "compiler-windows-msvc",
+        "buildtype-relwithdebinfo",
+        "architecture-x64",
+        "platform-win32-unicode",
+        "generator-ninja",
+        "packaging-vcpkg-windows",
+        "runtimes-vr",
+        "common"
+      ],
+      "binaryDir": "${sourceDir}/build/relwithdebinfo-windows-msvc-vr"
+    },
+    {
+      "name": "build-debug-windows-clangcl-flatrim",
+      "inherits": [
+        "compiler-windows-clangcl",
+        "buildtype-debug",
+        "architecture-x64",
+        "platform-win32-unicode",
+        "generator-ninja",
+        "packaging-vcpkg-windows",
+        "runtimes-flatrim",
+        "common"
+      ],
+      "binaryDir": "${sourceDir}/build/debug-windows-clangcl-flatrim"
+    },
+    {
+      "name": "build-relwithdebinfo-windows-clangcl-flatrim",
+      "inherits": [
+        "compiler-windows-clangcl",
+        "buildtype-relwithdebinfo",
+        "architecture-x64",
+        "platform-win32-unicode",
+        "generator-ninja",
+        "packaging-vcpkg-windows",
+        "runtimes-flatrim",
+        "common"
+      ],
+      "binaryDir": "${sourceDir}/build/relwithdebinfo-windows-clangcl-flatrim"
+    },
+    {
+      "name": "build-relwithdebinfo-windows-clangcl-vr",
+      "inherits": [
+        "compiler-windows-clangcl",
+        "buildtype-relwithdebinfo",
+        "architecture-x64",
+        "platform-win32-unicode",
+        "generator-ninja",
+        "packaging-vcpkg-windows",
+        "runtimes-vr",
+        "common"
+      ],
+      "binaryDir": "${sourceDir}/build/relwithdebinfo-windows-clangcl-vr"
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "debug-windows-msvc-flatrim",
+      "displayName": "Debug (Windows, MSVC)",
+      "configurePreset": "build-debug-windows-msvc-flatrim"
+    },
+    {
+      "name": "relwithdebinfo-windows-msvc-flatrim",
+      "displayName": "Release (Windows, MSVC)",
+      "configurePreset": "build-relwithdebinfo-windows-msvc-flatrim"
+    },
+    {
+      "name": "relwithdebinfo-windows-msvc-vr",
+      "displayName": "Release (Windows, MSVC)",
+      "configurePreset": "build-relwithdebinfo-windows-msvc-vr"
+    },
+    {
+      "name": "debug-windows-clangcl-flatrim",
+      "displayName": "Debug (Windows, clang-cl)",
+      "configurePreset": "build-debug-windows-clangcl-flatrim"
+    },
+    {
+      "name": "relwithdebinfo-windows-clangcl-flatrim",
+      "displayName": "Release (Windows, clang-cl)",
+      "configurePreset": "build-relwithdebinfo-windows-clangcl-flatrim"
+    },
+    {
+      "name": "relwithdebinfo-windows-clangcl-vr",
+      "displayName": "Release (Windows, clang-cl)",
+      "configurePreset": "build-relwithdebinfo-windows-clangcl-vr"
+    }
+  ]
+}

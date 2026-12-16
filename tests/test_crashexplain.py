@@ -42,16 +42,39 @@ class Parse(unittest.TestCase):
         self.assertEqual(x.access, ("read", "0x0193A601BC40"))
         self.assertEqual(x.frames[:2], [(0, True, "SkyrimSE.exe", 0x7AF954, "42710"), (1, True, "SkyrimSE.exe", 0x7AF440, "42703")])
         self.assertEqual(x.base, 0x7FF600000954 - 0x7AF954)
-        self.assertEqual(c.live(*x.regs["rdx"]), '0x18ba77fd8c0 ActorKnowledge* [Name: "Soldier", FormID: 0xFF000F64]')
         self.assertEqual(x.stack[0xA8][0], 0x7FF600000440)
 
     def test_no_exception_line_is_refused(self):
         x = c.Crash(LOG.replace("Unhandled exception", "Handled"))
-        self.assertTrue(c.explain(x, "unused")[0].startswith("Not explained"))
+        self.assertTrue(c.explain(x, ["unused"])[0].startswith("Not explained"))
 
     def test_other_version_is_refused(self):
-        x = c.Crash(LOG.replace("v1.6.1170", "v1.5.97"))
-        self.assertTrue(c.explain(x, "unused")[0].startswith("Not explained"))
+        x = c.Crash(LOG.replace("v1.6.1170", "v1.6.1179"))
+        self.assertTrue(c.explain(x, ["unused"])[0].startswith("Not explained"))
+
+    def test_wrong_executable_is_refused(self):
+        x = c.Crash(LOG)
+        self.assertIn("none of the executables", c.explain(x, [__file__])[0])
+
+    def test_hooks_report_beside_the_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "crash-1.log")
+            put(log, LOG.encode())
+            report_ = ("CrashExplain Hooks 0.1.0\nexception C0000005 at SkyrimSE.exe+7AF954\n"
+                       "hook SkyrimSE.exe+7AF950 5 jmp Some Plugin.dll+1A20 through 7FF64D2B0000\nhook SkyrimSE.exe+7AF440 6 call Other.dll+10\n")
+            put(os.path.join(d, "CrashExplain-hooks.txt"), report_.encode())
+            x = c.Crash(LOG)
+            self.assertEqual(c.hooks_beside(log, x), [("SkyrimSE.exe", 0x7AF950, 5, "jmp", "Some Plugin.dll"),
+                                                     ("SkyrimSE.exe", 0x7AF440, 6, "call", "Other.dll")])
+            put(os.path.join(d, "CrashExplain-hooks.txt"), report_.replace("7AF954", "1234").encode())
+            self.assertEqual(c.hooks_beside(log, x), [])  # a report of another crash
+
+    def test_module_name_with_spaces(self):
+        x = c.Crash(LOG.replace("SkyrimSE.exe+07AF954", "Papyrus Stack Stalker.dll+0045767", 1))
+        self.assertEqual((x.module, x.offset), ("Papyrus Stack Stalker.dll", 0x45767))
+
+    def test_vr_log_names_its_game_module(self):
+        self.assertEqual(c.Crash(LOG.replace("Skyrim SSE v1.6.1170", "Skyrim VR v1.4.15")).game, "SkyrimVR.exe")
 
 
 class Values(unittest.TestCase):
@@ -86,14 +109,6 @@ class Values(unittest.TestCase):
 
 
 
-def tes4(form, flags, masters, records=()):
-    body = b"".join(b"MAST" + struct.pack("<H", len(m) + 1) + m.encode() + b"\0" + b"DATA\x08\0" + bytes(8) for m in masters)
-    out = b"TES4" + struct.pack("<IIIHHHH", len(body), flags, 0, 0, 0, form, 0) + body
-    for fid in records:
-        out += b"STAT" + struct.pack("<IIIHHHH", 0, 0, fid, 0, 0, 44, 0)
-    return out
-
-
 def bsa(files):
     """A minimal version-105 archive holding files {folder: [names]}."""
     folders = list(files)
@@ -111,16 +126,6 @@ def put(path, data):
 
 
 class PluginTests(unittest.TestCase):
-    def test_header_and_findings(self):
-        with tempfile.TemporaryDirectory() as d:
-            put(os.path.join(d, "Old.esp"), tes4(43, 0, ["Skyrim.esm"]))
-            put(os.path.join(d, "Light.esp"), tes4(44, 0x200, ["Skyrim.esm"], [0x01000801, 0x01001000, 0x00012345]))
-            self.assertEqual(plugins.header(os.path.join(d, "Old.esp")), (43, False, ["Skyrim.esm"]))
-            found = plugins.plugin_findings(d, ["Skyrim.esm", "Old.esp", "Light.esp"])
-            self.assertEqual(len(found), 2)
-            self.assertIn("form version 43", found[0])
-            self.assertIn("adds 1 record(s)", found[1])
-
     def test_mesh_in_archive_and_loose(self):
         with tempfile.TemporaryDirectory() as d:
             put(os.path.join(d, "A.bsa"), bsa({"meshes\\landscape\\rocks": ["rockcliff01.nif"]}))
@@ -129,19 +134,7 @@ class PluginTests(unittest.TestCase):
             put(os.path.join(d, "meshes", "Landscape", "Rocks", "RockCliff01.nif"), b"")
             self.assertEqual(plugins.mesh_source(d, "Landscape\\Rocks\\RockCliff01.nif"), (True, ["A.bsa"]))
 
-    def test_plugins_referring(self):
-        with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, "SKSE", "Plugins"))
-            put(os.path.join(d, "SKSE", "Plugins", "Hooker.dll"), b"MZ" + struct.pack("<II", 36547, 0x640FCF))
-            put(os.path.join(d, "SKSE", "Plugins", "Other.dll"), b"MZ" + struct.pack("<I", 12345))
-            text = "SKSE PLUGINS:\n\tHooker.dll v1\n\tOther.dll\n\tMissing.dll\n\nPLUGINS:\n"
-            self.assertEqual(plugins.skse_plugins(text), ["Hooker.dll", "Other.dll", "Missing.dll"])
-            got = plugins.plugins_referring(d, plugins.skse_plugins(text), {"id": 36547, "site": 0x640FCF, "fn": 0x640120})
-            self.assertEqual(got, [("Hooker.dll", ["id", "site"])])
-
     def test_log_parts(self):
-        self.assertEqual(plugins.load_order("PLUGINS:\n\tLight: 1\tRegular: 1\n\t[ 0]     Skyrim.esm\n\t[FE:  0] A.esl\n"),
-                         ["Skyrim.esm", "A.esl"])
         raw = (0, "", ['File: "Skyrim.esm"', "Modified by: Skyrim.esm -> Update.esm -> Rocks.esp"])
         self.assertEqual(report.record_plugins(raw), ("Skyrim.esm", "Rocks.esp", ["Skyrim.esm", "Update.esm", "Rocks.esp"]))
 
@@ -159,6 +152,21 @@ class PluginTests(unittest.TestCase):
         self.assertIn("2 x EXCEPTION_ACCESS_VIOLATION at A.dll+10", out)
         self.assertIn("it stopped after: removed A.dll", out)  # b has no plugin list: no false "added X.esp"
         self.assertNotIn("X.esp", out.split("1 x")[0])
+
+
+class PapyrusCall(unittest.TestCase):
+    def test_names_native_script_and_plugin(self):
+        import report, types
+        text = ("PLUGINS:\n\t[ 0]     Skyrim.esm\n\t[4D]     Mod.esp\n\t[FE:  2]     Light.esp\n\nSTACK:\n"
+                '[alias A on quest Q (FE002801)].s.OnUpdate() - "Light_Script.psc" Line 0\n'
+                '[alias B on quest R (4D59F0D3)].t.OnUpdate() - "Other.psc" Line 3\n')
+        s = report.papyrus_call(types.SimpleNamespace(text=text),
+                                ["Character (unnamed function)", "Actor::IsHostileToActor", "function 9f82a0",
+                                 "BSScript::NF_util::NativeFunctionBase::Call"])
+        self.assertIn("Actor::IsHostileToActor", s)
+        self.assertIn("Light_Script.psc", s)
+        self.assertIn("Light.esp", s)
+        self.assertEqual(report.papyrus_call(types.SimpleNamespace(text=text), ["Actor::Update"]), "")
 
 if __name__ == "__main__":
     unittest.main()

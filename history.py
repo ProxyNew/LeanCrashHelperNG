@@ -64,7 +64,7 @@ def report(logs):
     for i, x in enumerate(logs):
         kinds[x["site"]].append(i)
     out = [f"{len(logs)} crashes from {logs[0]['time']} to {logs[-1]['time']}, {len(kinds)} different places."]
-    for site, idx in sorted(kinds.items(), key=lambda kv: -len(kv[1])):
+    for idx in sorted(kinds.values(), key=len, reverse=True):
         first, last = idx[0], idx[-1]
         out.append(f"\n{len(idx)} x {logs[first]['what']}")
         out.append(f"  first {logs[first]['time']}, last {logs[last]['time']}")

@@ -1,31 +1,24 @@
 # CrashExplain
 
-Reads a Crash Logger SSE log of Skyrim SE 1.6.1170 and says where the bad value came from: for each register of the
-faulting instruction (or, when the fault is in another DLL, each argument the nearest game code passed), the path from
-its root through every pointer read, frame by frame up the call stack, with the live value and type the log shows at
-each step.
+Reads a Crash Logger log of Skyrim SE 1.5.97, 1.6.640, 1.6.1170, 1.6.1179 (GOG) or 1.7.104, or of Skyrim VR 1.4.15,
+and says what went wrong and where the bad value came from, read from the game's code by the EffectMap kernel: for
+the faulting instruction (or, when the fault is in another DLL, what the nearest game code passed), the path from its
+root through every pointer read, frame by frame up the call stack, named by the game's own classes and fields.
 
 ```
-EXCEPTION_ACCESS_VIOLATION at SkyrimSE.exe+7AF954: mov rcx, [rcx+rbp*8]; it tried to read 0x0193A601BC40
-
-rcx = 0x18ba6202500 void*
-  [global 31a7530] -> [+?] = 0x18ba77fd8c0 ActorKnowledge* -> [+0x28] = 0x18ba6202500 void*
-  through: 7af830 (ID 42710) <- 7af410 (ID 42703) at 7af43b
-
-rbp = 0xfffc32e8 size_t
-  an integer (a count, index or flag; the kernel tracks no more of it)
+EXCEPTION_ACCESS_VIOLATION at SkyrimSE.exe+4C3914: call [rax+0x380]; it tried to read 0xFFFFFFFFFFFFFFFF
+A TESObjectREFR (a placed object, a reference in a cell) in the NavMeshObstacleManager's pendingRefs list is broken:
+where its function table belongs there is not a valid address. [...]
 ```
 
-Here: the faulting read indexes the array at `+0x28` of an ActorKnowledge taken from the list behind global `31a7530`,
-with an index that is negative as a 32-bit number. A second log of the same run, which faults in `VCRUNTIME140.dll`,
-shows the same function copying from the same array: two crashes, one cause.
+The console prints the fault and the verdict; the HTML page holds the full path.
 
-Version 0.7.1.
+Version 0.8.0.
 
 ## Use
 
 ```
-python -I crashexplain.py <crash log> --exe <unpacked SkyrimSE.exe 1.6.1170> [--html <page.html> [--data <Skyrim>\Data]]
+python -I crashexplain.py <crash log> --exe <unpacked game executable> [--html <page.html> [--data <Skyrim>\Data]]
 ```
 
 `--html` also writes the explanation for a person as one page, in the game's and a modder's terms: a one-line verdict
@@ -36,28 +29,27 @@ records and plugin files Crash Logger found nearby, which plugin's version of ea
 used (the last in Crash Logger's "Modified by" chain), and how sure the steps are.
 
 `--data` reads the player's Data folder (read only): for each mesh on the crash path, whether a loose file or which
-archive supplies it, and, for every plugin in the log's load order, the header problems known to crash: a plugin
-saved in the old LE format (form version 43) and a light (ESL) plugin that adds records with IDs above 0xFFF. It also
-names the SKSE plugins whose DLL holds the crashing function's Address Library ID, its address or the exact address
-as a constant: plugins store the game code they patch that way, so these are the plugins that may patch it.
+archive supplies it.
 
 When the instruction the log shows at a fault in the game is not the game's own instruction there, the game's code was
 changed in memory (in practice by an SKSE plugin, often one built for another game version); the tool says so instead
 of reading the file's code, which does not apply. Under
-MO2, point it at the folder the game sees; the tool does not name the mod folder a file came from. The kernel's own notes sit under
-"Technical details".
+MO2, point it at the folder the game sees; the tool does not name the mod folder a file came from.
 
 The names need two tables in `cache/`, neither shipped here:
 
-- `game-names.tsv.gz`: class fields, which class a global holds and function names, built from CommonLibSSE-NG
-  (GPL-3.0) as extracted by EffectMap: `python -I gamenames.py <EffectMap>/out/commonlib <unpacked SkyrimSE.exe>`.
+- `<version>/game-names.tsv.gz`: class fields, which class a global holds and function names, built for 1.6.1170 from
+  CommonLibSSE-NG (GPL-3.0) as extracted by EffectMap: `python -I gamenames.py <EffectMap>/out/commonlib <unpacked
+  SkyrimSE.exe 1.6.1170> <CommonLibSSE-NG include folder>` (the include folder gives the per-runtime accessors), then carried to each other version with `python -I gamenames.py carry <version> <map.tsv>`
+  (the map from a function and data matcher; for SE and VR it also brings the AE-keyed community names over).
   Without it the page still renders, with offsets instead of field names.
 - `skyrimae.rename`: the Address Library Database's community function names (no stated licence), downloaded on the
   first `--html` run.
 
-`--exe` may be left out when `CRASHEXPLAIN_EXE` names the executable. It must be the unpacked one (the Steam executable
-is encrypted on disk; Steamless unpacks it). The first run checks the whole game once (a few minutes) and keeps every
-fact in `cache/`; each log after that takes about a second.
+`--exe` may be given once per version, or left out when `CRASHEXPLAIN_EXE` lists the executables (separated by `;` on
+Windows); the one whose timestamp and size match the log's version is used. A Steam executable must be the unpacked one
+(it is encrypted on disk; Steamless unpacks it); the GOG one is read as it is. The first log of a version checks that
+whole game once (a few minutes) and keeps every fact in `cache/<version>/`; each log after that takes about a second.
 
 Build the kernel first: `cd kernel` and `cargo build --release`.
 
@@ -81,6 +73,31 @@ argument by what the caller passed, frame by frame, until the root is a global, 
 frame it cannot pass. The stack pointer of each frame is found from the depth the kernel reports and checked against
 the return address in the log's stack, so the log's stack values and saved registers are put beside the matching steps.
 
+## CrashExplainHooks, the SKSE plugin
+
+`plugin/` is an SKSE plugin on CommonLibSSE-NG, one DLL for SE, AE and VR (it reads no game address). At a crash it
+decodes every game function on the call stack (Zydis 4.1.0, MIT, `plugin/extern/zydis`) and writes
+`CrashExplain-hooks.txt` beside Crash Logger's log: each jmp or call in them that leads out of the game, the module it
+reaches (through a trampoline if there is one) and its length. Vanilla code leaves the game only through its import
+table, so each such line is another DLL's hook. When the report is for the same fault as the log, the page lists the
+hooks, and a crash in changed game code names the DLL whose hook covers it. The handler only writes the file and lets
+Crash Logger run as before.
+
+The plugin is set up like [OpenPapyrus](https://github.com/Nightfallstorm/OpenPapyrus): it builds
+[CommonLibSSE-NG](https://github.com/alandtse/CommonLibVR/tree/ng) (the `ng` branch, with its submodules) from source and
+takes its packages from [vcpkg](https://github.com/microsoft/vcpkg). Copy `plugin/local-env-TEMPLATE.cmake` to
+`plugin/local-env.cmake` and fill in both paths, then from an *x64 Native Tools Command Prompt* in `plugin/`:
+
+```
+cmake --preset build-relwithdebinfo-windows-msvc-flatrim
+cmake --build --preset relwithdebinfo-windows-msvc-flatrim
+```
+
+`cmake --list-presets` shows the others (VR, debug, clang-cl). Every build writes `build/CrashExplain Hooks X.Y.Z.zip`
+(`SKSE/Plugins/CrashExplainHooks.dll` and `.pdb`; the VR build `CrashExplain Hooks VR X.Y.Z`). `HookTest.exe` in the
+build folder stands in for the game: it hooks two of its own functions the way plugins do, crashes inside them and
+checks the report names both and where they lead. After adding or removing a source file, run `python ProjectGen.py`.
+
 ## The kernel copy
 
 `kernel/` is EffectMap's `rust/` at commit 19345f2 (branch `work/rules`), with three additions that change no rule:
@@ -96,7 +113,16 @@ function starts.
 
 ## Known limits
 
-- Skyrim SE 1.6.1170 only; a log of another version is refused.
+- CrashExplainHooks sees only hooks that branch out of the game, in game functions on the call stack; changed bytes
+  of another kind, vtable swaps and hooks elsewhere are not listed. An exception that some code handles over and over
+  rewrites the report (once per address per two seconds), so a handled exception right before the crash can replace it.
+- Only the six versions above; a log of another is refused, and so is one whose unpacked executable is not given.
+- 1.6.1170 is the reference. The other versions' function starts are their own `.pdata` functions (less the chained
+  pieces of split functions) plus 1.6.1170's carried by Address Library ID; their axioms and names are 1.6.1170's
+  carried the same way (SE and VR through a matcher's AE-to-SE table). SE and VR have about a third fewer starts, so a
+  frame there more often has no state. About 5,000 of 11,000 named addresses have no counterpart and show by rva.
+- Field and base offsets are CommonLibSSE-NG's: the members and bases it places per runtime (220 accessors) move to
+  each version's offset; a moved member CommonLib does not declare that way keeps 1.6.1170's offset.
 - Crash Logger SSE's log layouts (tested with v1-15, v1-24 and v1-25).
 - Integers are not traced: a bad index or count is named as an integer, not followed to where it was computed.
 - A frame whose every path to the call passes an instruction the kernel refuses has no values; the chain stops there.
@@ -106,8 +132,7 @@ function starts.
   are community reverse engineering and can be wrong.
 - The verdict line covers a few patterns (null, two floats, an invalid address read as a function table, a negative
   index, a call to 0); other crashes get the steps without a verdict.
-- `--data` reads only uncompressed plugin headers and record headers, and archives of version 104 and 105 with stored
-  names; a mesh's source ignores the order the game loads archives in when several hold it (it lists them all).
+- `--data` reads only archives of version 104 and 105 with stored names; a mesh's source ignores the order the game loads archives in when several hold it (it lists them all).
 - A crash with no game code on the call stack at all is refused, also when it is inside an SKSE plugin (17 of 426
   logs, mostly drivers and system DLLs).
 - The plugin scan misses plugins that find their patch site by a byte pattern, and plugins built for another game

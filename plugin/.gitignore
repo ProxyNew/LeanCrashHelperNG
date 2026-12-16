@@ -1,0 +1,5 @@
+build*/
+/.vs
+
+# Ignore local environment
+local-env.cmake

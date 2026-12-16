@@ -8,9 +8,10 @@ import html
 import re
 import struct
 
+import crashexplain as c
 import gamenames
+import plugins
 
-GAME = "SkyrimSE.exe"
 SYSTEM_DLLS = re.compile(r"(?i)^(kernel32|kernelbase|ntdll|ucrtbase|vcruntime\d*|msvcp\d*|user32|win32u|gdi32|d3d11|dxgi|"
                          r"xaudio2_\d|combase|nv\w+|amd\w+|igd\w+|skse64_loader)\.(dll|exe)$")
 
@@ -27,8 +28,11 @@ def looks(v, base=None):
     b4 = v.to_bytes(8, "little")[:4]
     if v < 1 << 32 and all(32 <= x < 127 for x in b4):
         return f"text ('{b4.decode()}'), not an address"
+    f32 = struct.unpack("<f", struct.pack("<I", v))[0] if v < 1 << 32 else 0
+    if v & 0xFFFF == 0 and 1e-4 < abs(f32) < 1e7:  # a round 4-byte float such as 1.0 (0x3F800000)
+        return f"the number {f32:g} with a decimal point (a 4-byte float), not an address"
     if canonical and base and base <= v < base + 0x4000000:
-        return f"an address inside {GAME} (code or a global)"
+        return "an address inside the game's executable (code or a global)"
     if canonical and v < 0x0000800000000000:
         return "a normal-looking address"
     hi, lo = v >> 32, v & 0xFFFFFFFF
@@ -102,9 +106,9 @@ def friendly(cls):
 
 # ---------------------------------------------------------------- the path in game terms
 
-def game_path(c, names, fn_name):
+def game_path(chain, names, fn_name):
     """The kernel's chain as steps a modder can read: which object, which field, what it holds."""
-    root, loads, off, rl = c
+    root, loads, _, rl = chain
     steps = []
     t = logged_type(rl)
     if root[0] == "load" and root[2] is not None and root[2] in names.globals:
@@ -168,6 +172,10 @@ def game_path(c, names, fn_name):
 
 def verdict(crash, items, paths, names):
     """One sentence: what the game expected and what it found, in game terms."""
+    if getattr(crash, "in_data", False):
+        return (f"The game ran into {crash.game}+{crash.offset:X}, which is the game's data, not code. It got there "
+                "by calling through a bad function pointer: an object whose function table was damaged or is gone, or a "
+                "pointer that was never a function. The frames below show the last game code before the jump.")
     if getattr(crash, "patched", None):
         s, text = crash.patched
         inside = f"lands inside the game's instruction <code>{html.escape(text)}</code>, which starts at {s:x}" if s != crash.offset \
@@ -175,8 +183,12 @@ def verdict(crash, items, paths, names):
         return (f"The game ran code that is not the game's own. At this address the log shows "
                 + (f"<code>{html.escape(crash.insn)}</code>" if crash.insn else "no valid instruction") + ", "
                 f"but the address {inside}. The game's code was changed in memory, almost always by an SKSE plugin "
-                "patching it; a plugin made for a different game version patches the wrong place. The log does not say "
-                "which plugin did it: check that every SKSE plugin is the build for this game version.")
+                "patching it; a plugin made for a different game version patches the wrong place. "
+                + (f"CrashExplainHooks found a {h[2]}-byte {h[3]} there into <b>{html.escape(h[4])}</b>: that plugin changed "
+                   "this code, so check that it is the build for this game version."
+                   if (h := next((h for h in getattr(crash, "hooks", []) if h[0] == crash.module and h[1] <= crash.offset < h[1] + h[2]), None))
+                   else "The log does not say which plugin did it (CrashExplainHooks records that at the next crash): check "
+                   "that every SKSE plugin is the build for this game version."))
     if crash.module is None and crash.offset < 0x10000:
         t = next((it for it in items if it["role"] in ("table", "function")), None)
         if t and t["reg"] in paths:
@@ -190,7 +202,7 @@ def verdict(crash, items, paths, names):
         return ("The game stopped on a CPU debug trap (a hardware breakpoint or single step), not on a bug: something set a "
                 "debug breakpoint and nothing was there to handle it. That is a debugger, a trainer or cheat tool, or a mod "
                 "that hooks the game through hardware breakpoints.")
-    if crash.module == GAME and (crash.insn or "").startswith("int3"):
+    if crash.module == crash.game and (crash.insn or "").startswith("int3"):
         return ("The game ran into the filler bytes between two of its functions (int3). It got there by calling through a "
                 "function pointer that points to the wrong place, or by returning to a damaged return address; the call "
                 "stack below shows the code it came from.")
@@ -198,9 +210,9 @@ def verdict(crash, items, paths, names):
         return (f"The crash is inside the memory allocator <b>{html.escape(crash.module)}</b>. The allocator itself is rarely at "
                 "fault: either the code that called it handed it a bad pointer (often a missing check in a mod's hook on that "
                 "code), or some code damaged its records earlier by writing past the end of a block or freeing one twice.")
-    if crash.module and crash.module != GAME and not SYSTEM_DLLS.match(crash.module):
+    if crash.module and crash.module != crash.game and not SYSTEM_DLLS.match(crash.module):
         return in_plugin(crash, acc)
-    if crash.module and crash.module != GAME and acc is not None and acc < 0x10000:
+    if crash.module and crash.module != crash.game and acc is not None and acc < 0x10000:
         return (f"{crash.module} used an object that does not exist: it read +{acc:#x} of an empty (null) pointer. "
                 "What the game handed it is traced below.")
     neg = next((it for it in items if it["role"] == "index" and it["raw"] and number(it["raw"][0]).startswith("-")), None)
@@ -215,7 +227,7 @@ def verdict(crash, items, paths, names):
     for it in items:
         if it["reg"] not in paths or not it["raw"]:
             continue
-        steps, mode = paths[it["reg"]]
+        steps, _ = paths[it["reg"]]
         last, value = steps[-1], it["raw"][0]
         if len(steps) < 2:
             continue
@@ -224,7 +236,7 @@ def verdict(crash, items, paths, names):
             _, cls, o, name, ftype = last["note"]
             sib = names.siblings_with_pointer(cls, o)
             more = f" and {len(sib) - 4} more" if len(sib) > 4 else ""
-            expect = (" Types that do keep a pointer there: " + ", ".join(f"{c} ({n})" for c, n in sib[:4]) + more + "." if sib else "")
+            expect = (" Types that do keep a pointer there: " + ", ".join(f"{k} ({n})" for k, n in sib[:4]) + more + "." if sib else "")
             return (f"The code read the {name} field of {a(friendly(cls))} as a pointer, and found {look.split(',')[0]}. "
                     f"In {a(cls)} that field holds {ftype}, not a pointer, so the code is treating this object as a type "
                     f"it is not.{expect}")
@@ -275,7 +287,7 @@ def in_plugin(crash, acc):
     first, mine = plugin_source(crash)
     if first:
         s += f" It was in {html.escape(first)}" + (f", called from the plugin's {html.escape(mine)}" if mine else "") + "."
-    regs = [r for r, role in c_operand_regs(crash.insn or "") if role == "address" and r in crash.regs]
+    regs = [r for r, role in c.operand_regs(crash.insn or "") if role == "address" and r in crash.regs]
     if regs:
         v = crash.regs[regs[0]][0]
         what = "null (0): an object that does not exist" if v == 0 else looks(v, crash.base).split(":")[0]
@@ -320,28 +332,24 @@ def writes(crash):
     return bool(m) and m[1] not in ("cmp", "test", "call", "jmp", "push", "bt", "ucomiss", "comiss")
 
 
-def c_operand_regs(insn):
-    import crashexplain
-    return crashexplain.operand_regs(insn)
-
-
 def from_value(crash, items, paths):
     """The verdict the log's values alone support, when no traced path gave a better one."""
     it = next((i for i in items if i["role"] in ("address", "table", "function") and i["raw"]), None)
-    if not it and crash.module == GAME:  # no kernel state at the fault: the log's register alone
-        r = next((r for r, role in c_operand_regs(crash.insn or "") if role == "address" and r in crash.regs), None)
+    if not it and crash.module == crash.game:  # no kernel state at the fault: the log's register alone
+        r = next((r for r, role in c.operand_regs(crash.insn or "") if role == "address" and r in crash.regs), None)
         it = r and {"reg": r, "raw": crash.regs[r], "w": None}
-    if crash.module == GAME:
-        ops = c_operand_regs(crash.insn or "")
+    if crash.module == crash.game:
+        ops = c.operand_regs(crash.insn or "")
         idx = next((r for r, role in ops if role == "index" and r in crash.regs), None)
         if idx and crash.regs[idx][0] >= 0x1000000:
             iv = crash.regs[idx][0]
             what = looks(iv).split(":")[0] if not number(iv).startswith("-") else "a negative number"
+            what = "a value no count reaches" if what.startswith(("a normal-looking", "an address")) else what
             return (f"The index the game used ({idx}) held {iv} ({what}): far past the end of any list, so the entry it "
                     "read is not real memory. The index was computed wrongly or read from memory that holds something else.")
         if it and crash.base and crash.base <= it["raw"][0] < crash.base + 0x4000000 and writes(crash):
             return (f"The game tried to write through {it['reg']}, which points into its own read-only code or constant data "
-                    f"({GAME}+{it['raw'][0] - crash.base:X}). The code was handed a fixed, built-in object instead of one it "
+                    f"({crash.game}+{it['raw'][0] - crash.base:X}). The code was handed a fixed, built-in object instead of one it "
                     "can change, so it took the wrong object.")
     if not it:
         return None
@@ -400,17 +408,12 @@ details pre{background:#f6f6f6;padding:.8rem;overflow-x:auto;font-size:.8rem}.mu
 def relevant_records(text):
     """Records Crash Logger found near the crash: (type, name, form ID, file)."""
     out = []
-    for m in re.finditer(r'^\t\S+: \(([^)]+)\)\s*(?:"([^"]*)")?\s*(?:\[(0x[0-9A-F]+)\])?\s*(?:\("([^"]+)"\))?', section(text, "POSSIBLE RELEVANT OBJECTS"), re.M):
+    for m in re.finditer(r'^\t\S+: \(([^)]+)\)\s*(?:"([^"]*)")?\s*(?:\[(0x[0-9A-F]+)\])?\s*(?:\("([^"]+)"\))?', c.section(text, "POSSIBLE RELEVANT OBJECTS"), re.M):
         if m[3] or m[2]:
             row = (m[1].rstrip("*"), m[2] or "", m[3] or "", m[4] or "")
             if row not in out:
                 out.append(row)
     return out
-
-
-def section(text, title):
-    m = re.search(r"^" + re.escape(title) + r".*?:\s*$(.*?)(?=^\S|\Z)", text, re.M | re.S)
-    return m[1] if m else ""
 
 
 def value_html(raw, base, integer=False):
@@ -430,16 +433,40 @@ def value_html(raw, base, integer=False):
     return f'<div class="val">{head}</div>{recs}'
 
 
-def write(path, crash, frames, at_fault, items, short_lines, fname, data=None):
-    names = gamenames.Names()
+def papyrus_call(crash, frame_names):
+    """A crash under a Papyrus native: which native, which script called it and that script's plugin, from the log."""
+    cut = next((i for i, n in enumerate(frame_names) if "NativeFunctionBase::Call" in n), None)
+    if cut is None:
+        return ""
+    native = next((n for n in frame_names[:cut] if not n.startswith("function ") and "(unnamed" not in n), None)
+    m = re.search(r'^\s*(.+?) - "([^"]+\.psc)" Line', crash.text, re.M)
+    s = f" It happened inside the Papyrus native function <b>{html.escape(native)}</b>" if native else " It happened inside a Papyrus native function"
+    if m:
+        s += f", called by the script <b>{html.escape(m[2])}</b> ({html.escape(m[1])})"
+        fid = re.search(r"\(([0-9A-F]{8})\)", m[1])
+        if fid:
+            light = fid[1].startswith("FE")
+            key = f"FE:\\s*0*{int(fid[1][2:5], 16):X}" if light else f"\\s*{fid[1][:2]}"
+            pm = re.search(rf"^\t\[{key}\]\s+(.+?)\s*$", c.section(crash.text, "PLUGINS"), re.M)
+            if pm:
+                s += f", from <b>{html.escape(pm[1])}</b>"
+    return s + (". The script handed the game something it could not use: the mod that has that script is the one to "
+                "update or report this to.")
+
+
+def write(path, crash, frames, at_fault, items, data=None):
+    """Write the page to path (when given); return the verdict as plain text."""
+    names = gamenames.Names(crash.version)
     fn = lambda n: names.function(frames[n]["f"], frames[n]["id"]) or f"function {frames[n]['f']:x}"
     paths = {it["reg"]: game_path(it["path"], names, fn(it["m"])) for it in items if it["path"]}
     e = html.escape
     out = [f"<!doctype html><meta charset=utf-8><title>Skyrim crash explained</title><style>{CSS}</style>",
            "<h1>Skyrim crash explained</h1>",
-           f'<p class=muted>{e(crash.exception or "")} in Skyrim SE {e(crash.version or "")}. '
+           f'<p class=muted>{e(crash.exception or "")} in Skyrim {"VR" if crash.game == "SkyrimVR.exe" else "SE"} {e(crash.version or "")}. '
            "Built from a Crash Logger SSE log by CrashExplain.</p>"]
     v = verdict(crash, items, paths, names)
+    if v and crash.module == crash.game:
+        v += papyrus_call(crash, [fn(n) for n in range(len(frames))])
     if v:
         out.append(f'<div class="verdict"><b>In short:</b> {v}</div>')
 
@@ -476,7 +503,6 @@ def write(path, crash, frames, at_fault, items, short_lines, fname, data=None):
             if it["raw"] and it["raw"] is not paths[it["reg"]][0][-1]["raw"]:
                 out.append(value_html(it["raw"], crash.base))
         elif it["w"] and it["w"][0] == "at" and it["role"] != "index":
-            import crashexplain as c
             alts = c.value_words(it["w"], fn(it["m"])).split(" or ")
             out.append("<p>The kernel found more than one possible source and cannot tell which one it was:</p><ul>"
                        + "".join(f"<li>{e(x)}</li>" for x in alts) + "</ul>")
@@ -491,19 +517,17 @@ def write(path, crash, frames, at_fault, items, short_lines, fname, data=None):
     out.append("<h2>Mods and records near the crash</h2>")
     dlls = []
     for _, probable, mod, _, _ in crash.frames:
-        if probable and mod != GAME and mod not in dlls and not SYSTEM_DLLS.match(mod):
+        if probable and mod != crash.game and mod not in dlls and not SYSTEM_DLLS.match(mod):
             dlls.append(mod)
+    for mod, off, n, kind, into in getattr(crash, "hooks", []):
+        out.append(f"<p>At the crash, <b>{e(into)}</b> had changed the game's code at {e(mod)}+{off:X} on the call stack "
+                   f"into a {n}-byte {e(kind)} into itself (recorded by CrashExplainHooks).</p>")
     out.append("<p>SKSE plugins and other DLLs on the call stack: " + (", ".join(f"<b>{e(d)}</b>" for d in dlls) or "none") + ".</p>")
     on_path = [s["raw"] for p in paths.values() for s in p[0] if s["raw"]]
-    editors = []
-    for raw in on_path:
-        for x in (record_plugins(raw) or (None, None, []))[2]:
-            if x not in editors:
-                editors.append(x)
+    editors = list(dict.fromkeys(x for raw in on_path for x in (record_plugins(raw) or (None, None, []))[2]))
     if editors:
         out.append("<p>Plugins that edit the records on the crash path (last one wins): " + " &rarr; ".join(f"<b>{e(x)}</b>" for x in editors) + ".</p>")
     if data:
-        import plugins
         out.append("<h2>Your files</h2><ul>")
         for nif in dict.fromkeys(n for raw in on_path for n in meshes(raw)):
             loose, arcs = plugins.mesh_source(data, nif)
@@ -511,21 +535,6 @@ def write(path, crash, frames, at_fault, items, short_lines, fname, data=None):
                    else ("the archive " + arcs[-1] + (" (also in " + ", ".join(arcs[:-1]) + ")" if len(arcs) > 1 else "")) if arcs
                    else "no file this tool can find (under a mod manager, point --data at the folder the game sees)")
             out.append(f"<li>The mesh <b>{e(nif)}</b> comes from {e(src)}.</li>")
-        targets = {}
-        if frames[0]["id"]:
-            targets[f"the crashing function's Address Library ID {frames[0]['id']}"] = int(frames[0]["id"])
-        targets[f"the crashing function's address {frames[0]['f']:x}"] = frames[0]["f"]
-        site = crash.patched[0] if getattr(crash, "patched", None) else (crash.offset if at_fault else frames[0]["site"])
-        targets[f"the exact address {site:x}"] = site
-        refs = plugins.plugins_referring(data, plugins.skse_plugins(crash.text), targets)
-        for name, hits in refs:
-            out.append(f"<li>The SKSE plugin <b>{e(name)}</b> holds {e(' and '.join(hits))}: plugins store the game code "
-                       "they patch that way, so it may patch the crashing function.</li>")
-        if not refs:
-            out.append("<li>No SKSE plugin found in Data\\SKSE\\Plugins holds the crashing function's ID or address "
-                       "(a plugin that finds its patch site by a byte pattern does not show up this way).</li>")
-        found = plugins.plugin_findings(data, plugins.load_order(crash.text))
-        out += [f"<li>{e(x)}</li>" for x in found] or ["<li>No plugin in the load order has a known header problem.</li>"]
         out.append("</ul>")
     recs = relevant_records(crash.text)
     if recs:
@@ -547,6 +556,7 @@ def write(path, crash, frames, at_fault, items, short_lines, fname, data=None):
     out.append("<li>The kernel assumes objects stay alive while used, so it shows where a bad value was read, not who broke it.</li>")
     out.append("<li>Field and class names come from CommonLibSSE-NG, function names from it and the Address Library Database; "
                "both are community reverse engineering and can be wrong.</li></ul>")
-    out.append("<details><summary>Technical details</summary><pre>" + e("\n".join(short_lines)) + "</pre></details>")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(out) + "\n")
+    if path:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(out) + "\n")
+    return html.unescape(re.sub(r"<[^>]+>", "", v)) if v else None

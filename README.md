@@ -20,7 +20,7 @@ Here: the faulting read indexes the array at `+0x28` of an ActorKnowledge taken 
 with an index that is negative as a 32-bit number. A second log of the same run, which faults in `VCRUNTIME140.dll`,
 shows the same function copying from the same array: two crashes, one cause.
 
-Version 0.4.0.
+Version 0.5.0.
 
 ## Use
 
@@ -37,7 +37,13 @@ used (the last in Crash Logger's "Modified by" chain), and how sure the steps ar
 
 `--data` reads the player's Data folder (read only): for each mesh on the crash path, whether a loose file or which
 archive supplies it, and, for every plugin in the log's load order, the header problems known to crash: a plugin
-saved in the old LE format (form version 43) and a light (ESL) plugin that adds records with IDs above 0xFFF. Under
+saved in the old LE format (form version 43) and a light (ESL) plugin that adds records with IDs above 0xFFF. It also
+names the SKSE plugins whose DLL holds the crashing function's Address Library ID, its address or the exact address
+as a constant: plugins store the game code they patch that way, so these are the plugins that may patch it.
+
+When the instruction the log shows at a fault in the game is not the game's own instruction there, the game's code was
+changed in memory (in practice by an SKSE plugin, often one built for another game version); the tool says so instead
+of reading the file's code, which does not apply. Under
 MO2, point it at the folder the game sees; the tool does not name the mod folder a file came from. The kernel's own notes sit under
 "Technical details".
 
@@ -91,6 +97,8 @@ function starts.
   index, a call to 0); other crashes get the steps without a verdict.
 - `--data` reads only uncompressed plugin headers and record headers, and archives of version 104 and 105 with stored
   names; a mesh's source ignores the order the game loads archives in when several hold it (it lists them all).
+- The plugin scan misses plugins that find their patch site by a byte pattern, and plugins built for another game
+  version (they hold that version's ID or address); a match means a plugin may patch there, not that it does.
 - A call stack is followed only through probable game frames in an unbroken run from the first one.
 
 Every statement rests on the kernel's premises (`kernel/RULES.md`).

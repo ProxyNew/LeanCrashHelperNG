@@ -165,6 +165,14 @@ def game_path(c, names, fn_name):
 
 def verdict(crash, items, paths, names):
     """One sentence: what the game expected and what it found, in game terms."""
+    if getattr(crash, "patched", None):
+        s, text = crash.patched
+        inside = f"lands inside the game's instruction <code>{html.escape(text)}</code>, which starts at {s:x}" if s != crash.offset \
+            else f"holds <code>{html.escape(text)}</code> in the game's own file"
+        return (f"The game ran code that is not the game's own. At this address the log shows <code>{html.escape(crash.insn or '')}</code>, "
+                f"but the address {inside}. The game's code was changed in memory, almost always by an SKSE plugin "
+                "patching it; a plugin made for a different game version patches the wrong place. The log does not say "
+                "which plugin did it: check that every SKSE plugin is the build for this game version.")
     if crash.module is None and crash.offset < 0x10000:
         t = next((it for it in items if it["role"] in ("table", "function")), None)
         if t and t["reg"] in paths:
@@ -366,6 +374,19 @@ def write(path, crash, frames, at_fault, items, short_lines, fname, data=None):
                    else ("the archive " + arcs[-1] + (" (also in " + ", ".join(arcs[:-1]) + ")" if len(arcs) > 1 else "")) if arcs
                    else "no file this tool can find (under a mod manager, point --data at the folder the game sees)")
             out.append(f"<li>The mesh <b>{e(nif)}</b> comes from {e(src)}.</li>")
+        targets = {}
+        if frames[0]["id"]:
+            targets[f"the crashing function's Address Library ID {frames[0]['id']}"] = int(frames[0]["id"])
+        targets[f"the crashing function's address {frames[0]['f']:x}"] = frames[0]["f"]
+        site = crash.patched[0] if getattr(crash, "patched", None) else (crash.offset if at_fault else frames[0]["site"])
+        targets[f"the exact address {site:x}"] = site
+        refs = plugins.plugins_referring(data, plugins.skse_plugins(crash.text), targets)
+        for name, hits in refs:
+            out.append(f"<li>The SKSE plugin <b>{e(name)}</b> holds {e(' and '.join(hits))}: plugins store the game code "
+                       "they patch that way, so it may patch the crashing function.</li>")
+        if not refs:
+            out.append("<li>No SKSE plugin found in Data\\SKSE\\Plugins holds the crashing function's ID or address "
+                       "(a plugin that finds its patch site by a byte pattern does not show up this way).</li>")
         found = plugins.plugin_findings(data, plugins.load_order(crash.text))
         out += [f"<li>{e(x)}</li>" for x in found] or ["<li>No plugin in the load order has a known header problem.</li>"]
         out.append("</ul>")

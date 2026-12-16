@@ -32,7 +32,7 @@ class Crash:
     def __init__(self, text):
         self.text = text
         self.version = (re.search(r"^Skyrim (?:SSE|VR) v([\d.]+)", text, re.M) or [None, None])[1]
-        m = re.search(r'^Unhandled exception "([^"]+)" at 0x([0-9A-Fa-f]+)(?: (\S+)\+([0-9A-Fa-f]+))?\s*(.*)$', text, re.M)
+        m = re.search(r'^Unhandled exception "([^"]+)" at 0x([0-9A-Fa-f]+)(?: (\S+)\+([0-9A-Fa-f]+))?[ \t]*(.*)$', text, re.M)
         # a fault outside every module (a jump to 0) has no module; its offset is then the address itself
         self.exception, self.module, self.offset, self.insn = (
             (m[1], m[3], int(m[4] or m[2], 16), m[5].split(" | ")[0].strip()) if m else (None,) * 4)
@@ -109,6 +109,29 @@ def call_before(exe_path, f, ret):
         if m:
             last = (int(m[1], 16), m[2].strip())
     return last if last and last[1].startswith("call") else None
+
+
+def code_on_disk(exe_path, f, off):
+    """(start, text) of the game's own instruction that covers off, decoded from the start of f, or None."""
+    last = None
+    for line in run(["dis", exe_path, f"{f:x}", f"{off + 1:x}"]).splitlines():
+        m = re.match(r"([0-9a-f]+): (.*)$", line)
+        if m:
+            last = (int(m[1], 16), m[2].strip())
+    return last
+
+
+def patched(crash, exe_path, f):
+    """When the instruction the log shows is not the game's own there, the game's code was changed in memory: the
+    game's instruction covering that address and where it starts. None when they agree or the log shows none."""
+    mine = (crash.insn or "").split()
+    disk = code_on_disk(exe_path, f, crash.offset)
+    if not disk or disk[0] == crash.offset and mine and disk[1].split()[0] == mine[0]:
+        return None
+    here = run(["dis", exe_path, f"{crash.offset:x}", f"{crash.offset + 1:x}"]).strip().splitlines()
+    if mine and here and here[0].split(": ", 1)[-1].split()[0] == mine[0]:
+        return None  # the same bytes decoded from here: the code is the game's, only entered mid-instruction
+    return disk
 
 
 def build(exe_path):
@@ -312,6 +335,7 @@ def explain(crash, exe_path, html=None, data=None):
     if first is None or crash.base is None:
         return [f"Not explained: no probable frame of the call stack is in {GAME}."]
     at_fault = first == 0 and crash.module == GAME
+    crash.patched = None
     frames = []  # the run of probable game frames from the first: {f, site, id}
     for k in range(first, len(crash.frames)):
         _, probable, mod, off, fid = crash.frames[k]
@@ -324,6 +348,8 @@ def explain(crash, exe_path, html=None, data=None):
         frames.append({"f": f, "site": site, "id": fid, "ret": off, "insn": insn})
     if not frames:
         return ["Not explained: the first game frame's return address does not follow a call the kernel can decode."]
+    if at_fault:
+        crash.patched = patched(crash, exe_path, frames[0]["f"])
     got, verdict = states(exe_path, [x["f"] for x in frames], [x["site"] for x in frames])
     for site in set(re.findall(r"ret\(([0-9a-f]+)\)", repr(got))):  # name the callee of each call whose result is used
         m = re.search(r"^[0-9a-f]+: call (.*)$", run(["dis", exe_path, site, f"{int(site, 16) + 16:x}"]), re.M)
@@ -443,6 +469,11 @@ def short_text(crash, frames, at_fault, items):
     acc = f"; it tried to {crash.access[0]} {crash.access[1]}" if crash.access else ""
     where = f"{crash.module}+{crash.offset:X}" if crash.module else f"{crash.offset:#x} (in no module)"
     out = [f"{crash.exception} at {where}: {crash.insn}{acc}"]
+    if crash.patched:
+        s, text = crash.patched
+        out.append(f"The game's own code there is not that: {GAME} has `{text}` at {s:x}"
+                   + (f", which covers {crash.offset:x}." if s != crash.offset else ".")
+                   + " The code was changed in memory, so the kernel's reading of the file does not apply to this crash.")
     if not at_fault:
         out.append(f"The fault is outside {GAME}; below is what the nearest game code, {fname(frames, 0)}, passed at its call "
                    f"{frames[0]['site']:x}.")

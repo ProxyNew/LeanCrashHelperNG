@@ -70,6 +70,28 @@ def plugin_findings(data, order):
     return out
 
 
+def skse_plugins(text):
+    """The SKSE plugin files Crash Logger listed."""
+    m = re.search(r"^SKSE PLUGINS:\s*$(.*?)(?=^\S|\Z)", text, re.M | re.S)
+    return re.findall(r"^\t(\S.*?\.dll)\b", m[1], re.M | re.I) if m else []
+
+
+def plugins_referring(data, dlls, targets):
+    """SKSE plugins whose file holds one of targets {what: 32-bit value} as a constant: plugins find the game code
+    they patch by Address Library ID or by a per-version address, and both are stored in the DLL as such constants."""
+    out = []
+    for name in dlls:
+        path = os.path.join(data, "SKSE", "Plugins", name)
+        if not os.path.isfile(path):
+            continue
+        with open(path, "rb") as f:
+            blob = f.read()
+        hits = [what for what, v in targets.items() if v and struct.pack("<I", v) in blob]
+        if hits:
+            out.append((name, hits))
+    return out
+
+
 def archives_with(data, rel):
     """The .bsa archives in data that hold the file rel (a path under Data, e.g. meshes\\x.nif)."""
     want = rel.lower().replace("/", "\\")

@@ -128,6 +128,16 @@ class PluginTests(unittest.TestCase):
             put(os.path.join(d, "meshes", "Landscape", "Rocks", "RockCliff01.nif"), b"")
             self.assertEqual(plugins.mesh_source(d, "Landscape\\Rocks\\RockCliff01.nif"), (True, ["A.bsa"]))
 
+    def test_plugins_referring(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "SKSE", "Plugins"))
+            put(os.path.join(d, "SKSE", "Plugins", "Hooker.dll"), b"MZ" + struct.pack("<II", 36547, 0x640FCF))
+            put(os.path.join(d, "SKSE", "Plugins", "Other.dll"), b"MZ" + struct.pack("<I", 12345))
+            text = "SKSE PLUGINS:\n\tHooker.dll v1\n\tOther.dll\n\tMissing.dll\n\nPLUGINS:\n"
+            self.assertEqual(plugins.skse_plugins(text), ["Hooker.dll", "Other.dll", "Missing.dll"])
+            got = plugins.plugins_referring(d, plugins.skse_plugins(text), {"id": 36547, "site": 0x640FCF, "fn": 0x640120})
+            self.assertEqual(got, [("Hooker.dll", ["id", "site"])])
+
     def test_log_parts(self):
         self.assertEqual(plugins.load_order("PLUGINS:\n\tLight: 1\tRegular: 1\n\t[ 0]     Skyrim.esm\n\t[FE:  0] A.esl\n"),
                          ["Skyrim.esm", "A.esl"])

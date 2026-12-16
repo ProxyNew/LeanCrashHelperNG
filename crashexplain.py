@@ -141,9 +141,9 @@ def patched(crash, exe_path, f):
 
 
 def build(exe_path):
-    """Check the whole game once and keep every fact in CACHE: about a minute, once per executable."""
+    """Check the whole game once and keep every fact in CACHE: a few minutes, once per executable."""
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-    print("Checking the whole game once (about a minute); later logs reuse it.", file=sys.stderr)
+    print("Checking the whole game once (a few minutes); later logs reuse it.", file=sys.stderr)
     d = os.path.dirname(CACHE)
     run(["all", exe_path, FUNCTIONS, os.path.join(d, "facts.tsv"), os.path.join(d, "refused.tsv"), f"axioms={AXIOMS}", "jobs=3", f"save={CACHE}"])
 

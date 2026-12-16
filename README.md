@@ -20,7 +20,7 @@ Here: the faulting read indexes the array at `+0x28` of an ActorKnowledge taken 
 with an index that is negative as a 32-bit number. A second log of the same run, which faults in `VCRUNTIME140.dll`,
 shows the same function copying from the same array: two crashes, one cause.
 
-Version 0.7.0.
+Version 0.7.1.
 
 ## Use
 
@@ -56,7 +56,7 @@ The names need two tables in `cache/`, neither shipped here:
   first `--html` run.
 
 `--exe` may be left out when `CRASHEXPLAIN_EXE` names the executable. It must be the unpacked one (the Steam executable
-is encrypted on disk; Steamless unpacks it). The first run checks the whole game once (about a minute) and keeps every
+is encrypted on disk; Steamless unpacks it). The first run checks the whole game once (a few minutes) and keeps every
 fact in `cache/`; each log after that takes about a second.
 
 Build the kernel first: `cd kernel` and `cargo build --release`.
@@ -83,12 +83,12 @@ the return address in the log's stack, so the log's stack values and saved regis
 
 ## The kernel copy
 
-`kernel/` is EffectMap's `rust/` at commit b8cebd4 (branch `work/rules`), with three additions that change no rule:
+`kernel/` is EffectMap's `rust/` at commit 19345f2 (branch `work/rules`), with three additions that change no rule:
 the fact types derive serde; `effectkernel all ... save=<file>` writes every fact as the kernel holds it; and
 `effectkernel at <exe> <saved facts> show=... at=... [loose]` answers for a few functions with the saved facts for their
 callees. `loose` takes a direct call of a function with no fact as a call of a function not known here (the kernel's
 existing rule for a called pointer), so the walk goes on past it; the report lists those functions. Checked: the
-kernel's 334 cases pass, a whole-game run gives the same 154,305 facts, and 3,000 functions checked again from the
+kernel's 458 cases pass, a whole-game run gives 158,162 facts, and 500 functions checked again from the
 saved file give the same text.
 
 `data/axioms-1170.tsv` is EffectMap's axioms file at the same commit; `data/functions-1.6.1170.txt` is its list of

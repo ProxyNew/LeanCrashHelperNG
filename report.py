@@ -68,14 +68,22 @@ def logged_type(raw):
     return t if t and t not in ("void", "size_t", "char", "int", "float") else None
 
 
+def own_lines(raw):
+    """The lines Crash Logger printed about the value itself: the least indented ones (deeper lines describe a record
+    it refers to, such as a reference's parent cell)."""
+    lines = [d for d in (raw[2] if raw else []) if d.strip()]
+    least = min((len(d) - len(d.lstrip()) for d in lines), default=0)
+    return [d for d in lines if len(d) - len(d.lstrip()) == least]
+
+
 def record_plugins(raw):
     """(defining plugin, winning plugin, every plugin that edits it) for a record Crash Logger printed under a value."""
-    for d in (raw[2] if raw else []):
+    for d in own_lines(raw):
         m = re.match(r"\s*Modified by: (.+)$", d)
         if m:
             chain = [x.strip() for x in m[1].split("->")]
             return chain[0], chain[-1], chain
-    files = [m[1] for d in (raw[2] if raw else []) for m in [re.match(r'\s*File: "([^"]+\.es[mpl])"', d)] if m]
+    files = [m[1] for d in own_lines(raw) for m in [re.match(r'\s*File: "([^"]+\.es[mpl])"', d)] if m]
     return (files[0], files[0], files[:1]) if files else None
 
 
@@ -248,6 +256,16 @@ def verdict(crash, items, paths, names):
         if 0 < value < 0x10000:
             return (f"The game read {describe_step_place(last, names)} expecting a pointer and found the small number "
                     f"{value}: the data there is not what the game expects.{in_mesh}")
+        ref = next((s["raw"] for s in reversed(steps[:-1]) if s["raw"] and "TESObjectREFR" in (s["raw"][1] or "")), None)
+        if value == 0 and ref and "objectReference" in describe_step_place(last, names):
+            fid = next((m[1] for d in own_lines(ref) for m in [re.match(r"\s*FormID: (0x[0-9A-F]+)", d)] if m), "this reference")
+            rp = record_plugins(ref)
+            cell = re.search(r'EditorID: "([^"]+)"', "\n".join(ref[2]))
+            return (f"The placed object {fid}" + (f" in the cell {cell[1]}" if cell else "") + " has no base object: the "
+                    "record that says what it is (a lamp, a wall, an NPC) does not exist in this load order, and the game "
+                    "crashed loading it." + (f" The game uses this object's version from <b>{html.escape(rp[1])}</b>." if rp else "")
+                    + f" Open {fid} in xEdit to see the base object that version names. Usual causes: a patch built for "
+                    "other versions of the mods it patches, or a mod removed while another plugin still places its objects.")
         if value == 0:
             return f"The game followed {describe_step_place(last, names)}, and it was empty (null): the object it should point to does not exist."
         if "not a valid address" in look or "fill pattern" in look:

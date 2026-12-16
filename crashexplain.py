@@ -110,7 +110,7 @@ def entries(body, key):
         if m:
             out.append([m[1], int(m[2], 16), m[3].strip(), []])
         elif out and line.startswith("\t\t") and line.strip():
-            out[-1][3].append(line.strip())
+            out[-1][3].append(line[2:].rstrip())  # indentation kept: deeper lines describe a record it refers to
     return [tuple(x) for x in out]
 
 

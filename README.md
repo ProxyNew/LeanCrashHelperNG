@@ -1,0 +1,69 @@
+# CrashExplain
+
+Reads a Crash Logger SSE log of Skyrim SE 1.6.1170 and says where the bad value came from: for each register of the
+faulting instruction (or, when the fault is in another DLL, each argument the nearest game code passed), the path from
+its root through every pointer read, frame by frame up the call stack, with the live value and type the log shows at
+each step.
+
+```
+EXCEPTION_ACCESS_VIOLATION at SkyrimSE.exe+7AF954: mov rcx, [rcx+rbp*8]; it tried to read 0x0193A601BC40
+
+rcx = 0x18ba6202500 void*
+  [global 31a7530] -> [+?] = 0x18ba77fd8c0 ActorKnowledge* -> [+0x28] = 0x18ba6202500 void*
+  through: 7af830 (ID 42710) <- 7af410 (ID 42703) at 7af43b
+
+rbp = 0xfffc32e8 size_t
+  an integer (a count, index or flag; the kernel tracks no more of it)
+```
+
+Here: the faulting read indexes the array at `+0x28` of an ActorKnowledge taken from the list behind global `31a7530`,
+with an index that is negative as a 32-bit number. A second log of the same run, which faults in `VCRUNTIME140.dll`,
+shows the same function copying from the same array: two crashes, one cause.
+
+Version 0.1.0.
+
+## Use
+
+```
+python -I crashexplain.py <crash log> --exe <unpacked SkyrimSE.exe 1.6.1170>
+```
+
+`--exe` may be left out when `CRASHEXPLAIN_EXE` names the executable. It must be the unpacked one (the Steam executable
+is encrypted on disk; Steamless unpacks it). The first run checks the whole game once (about a minute) and keeps every
+fact in `cache/`; each log after that takes about a second.
+
+Build the kernel first: `cd kernel` and `cargo build --release`.
+
+## How it works
+
+The kernel (`kernel/`, from EffectMap) works out, for every instruction of a function, what each register and stack
+slot holds in terms of the function's own inputs: `the pointer at +0x28 of argument rcx`, `the value in global
+31a7530`. This tool asks it for that at the faulting instruction and at each call of the call stack, then replaces each
+argument by what the caller passed, frame by frame, until the root is a global, a call's result or an argument of a
+frame it cannot pass. The stack pointer of each frame is found from the depth the kernel reports and checked against
+the return address in the log's stack, so the log's stack values and saved registers are put beside the matching steps.
+
+## The kernel copy
+
+`kernel/` is EffectMap's `rust/` at commit b8cebd4 (branch `work/rules`), with three additions that change no rule:
+the fact types derive serde; `effectkernel all ... save=<file>` writes every fact as the kernel holds it; and
+`effectkernel at <exe> <saved facts> show=... at=... [loose]` answers for a few functions with the saved facts for their
+callees. `loose` takes a direct call of a function with no fact as a call of a function not known here (the kernel's
+existing rule for a called pointer), so the walk goes on past it; the report lists those functions. Checked: the
+kernel's 334 cases pass, a whole-game run gives the same 154,305 facts, and 3,000 functions checked again from the
+saved file give the same text.
+
+`data/axioms-1170.tsv` is EffectMap's axioms file at the same commit; `data/functions-1.6.1170.txt` is its list of
+function starts.
+
+## Known limits
+
+- Skyrim SE 1.6.1170 only; a log of another version is refused.
+- Crash Logger SSE's log layout (tested with v1-25-0-0).
+- Integers are not traced: a bad index or count is named as an integer, not followed to where it was computed.
+- A frame whose every path to the call passes an instruction the kernel refuses has no values; the chain stops there.
+- Values in a function without a fact cover only the paths the kernel follows.
+- Functions are named by rva and Address Library ID, globals by rva; no names.
+- A call stack is followed only through probable game frames in an unbroken run from the first one.
+
+Every statement rests on the kernel's premises (`kernel/RULES.md`).

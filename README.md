@@ -20,13 +20,18 @@ Here: the faulting read indexes the array at `+0x28` of an ActorKnowledge taken 
 with an index that is negative as a 32-bit number. A second log of the same run, which faults in `VCRUNTIME140.dll`,
 shows the same function copying from the same array: two crashes, one cause.
 
-Version 0.1.0.
+Version 0.2.0.
 
 ## Use
 
 ```
-python -I crashexplain.py <crash log> --exe <unpacked SkyrimSE.exe 1.6.1170>
+python -I crashexplain.py <crash log> --exe <unpacked SkyrimSE.exe 1.6.1170> [-v]
 ```
+
+`-v` writes the explanation in sentences for a person: a one-line verdict (what the game expected and what it found),
+what happened, each step of where the bad value came from with the log's values described ("two decimal numbers, not
+an address", "a negative number"), and how sure the steps are. Function names come from the community's Address
+Library Database, downloaded into `cache/` on the first `-v` run.
 
 `--exe` may be left out when `CRASHEXPLAIN_EXE` names the executable. It must be the unpacked one (the Steam executable
 is encrypted on disk; Steamless unpacks it). The first run checks the whole game once (about a minute) and keeps every
@@ -63,7 +68,9 @@ function starts.
 - Integers are not traced: a bad index or count is named as an integer, not followed to where it was computed.
 - A frame whose every path to the call passes an instruction the kernel refuses has no values; the chain stops there.
 - Values in a function without a fact cover only the paths the kernel follows.
-- Functions are named by rva and Address Library ID, globals by rva; no names.
+- Globals are named by rva only; function names (with `-v`) are the Address Library Database's partial names.
+- The verdict line covers a few patterns (null, two floats, an invalid address read as a function table, a negative
+  index, a call to 0); other crashes get the steps without a verdict.
 - A call stack is followed only through probable game frames in an unbroken run from the first one.
 
 Every statement rests on the kernel's premises (`kernel/RULES.md`).

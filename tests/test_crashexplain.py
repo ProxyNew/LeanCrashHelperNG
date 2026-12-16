@@ -39,6 +39,10 @@ class Parse(unittest.TestCase):
         self.assertEqual(c.live(*x.regs["rdx"]), '0x18ba77fd8c0 ActorKnowledge* [Name: "Soldier", FormID: 0xFF000F64]')
         self.assertEqual(x.stack[0xA8][0], 0x7FF600000440)
 
+    def test_no_exception_line_is_refused(self):
+        x = c.Crash(LOG.replace("Unhandled exception", "Handled"))
+        self.assertTrue(c.explain(x, "unused")[0].startswith("Not explained"))
+
     def test_other_version_is_refused(self):
         x = c.Crash(LOG.replace("v1.6.1170", "v1.5.97"))
         self.assertTrue(c.explain(x, "unused")[0].startswith("Not explained"))
@@ -47,7 +51,13 @@ class Parse(unittest.TestCase):
 class Values(unittest.TestCase):
     def test_path(self):
         v = c.parse_value("[[[image 31a7530]+?]+0x28]+0x0")
-        self.assertEqual(c.path(v, "f", lambda s: None), "[global 31a7530] -> [+?] -> [+0x28]")
+        self.assertEqual(c.chain(v, lambda s: None), (("load", ("image", 0), 0x31a7530), [(None, None), (0x28, None)], 0, None))
+
+    def test_looks(self):
+        self.assertIn("decimal point (1 and 1)", c.looks(0x3F8000003F800000))
+        self.assertIn("not a valid address", c.looks(0x1000000900019))
+        self.assertIn("null", c.looks(0))
+        self.assertIn("-249112", c.number(0xFFFC32E8))
 
     def test_argument_replaced_by_what_the_caller_passed(self):
         v = c.parse_value("[arg(rcx)+0x28]+0x0")

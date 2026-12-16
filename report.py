@@ -61,6 +61,21 @@ def logged_type(raw):
     return t if t and t not in ("void", "size_t", "char", "int", "float") else None
 
 
+def record_plugins(raw):
+    """(defining plugin, winning plugin, every plugin that edits it) for a record Crash Logger printed under a value."""
+    for d in (raw[2] if raw else []):
+        m = re.match(r"\s*Modified by: (.+)$", d)
+        if m:
+            chain = [x.strip() for x in m[1].split("->")]
+            return chain[0], chain[-1], chain
+    files = [m[1] for d in (raw[2] if raw else []) for m in [re.match(r'\s*File: "([^"]+\.es[mpl])"', d)] if m]
+    return (files[0], files[0], files[:1]) if files else None
+
+
+def meshes(raw):
+    return [m[1] for d in (raw[2] if raw else []) for m in [re.match(r'\s*File: "([^"]+\.nif)"', d, re.I)] if m]
+
+
 def record_lines(raw):
     """The lines Crash Logger printed under a live value that matter to a modder."""
     keep = ("Name:", "Full Name:", "EditorID:", "FormID:", "FormType:", "File:", "Modified by:")
@@ -189,7 +204,9 @@ def verdict(crash, items, paths, names):
                     f"it is not.{expect}")
         mesh = next((re.search(r'File: "([^"]+\.nif)"', d)[1] for s in steps for d in (s["raw"][2] if s["raw"] else [])
                      if re.search(r'File: "([^"]+\.nif)"', d)), None)
-        in_mesh = f" The object belongs to the mesh {mesh}; a broken or mismatched copy of that file is a likely source." if mesh else ""
+        winner = next((record_plugins(s["raw"])[1] for s in reversed(steps) if record_plugins(s["raw"])), None)
+        in_mesh = (f" The object belongs to the mesh {mesh}" + (f", placed by a record the game takes from {winner}" if winner else "")
+                   + "; a broken or mismatched copy of that mesh file is a likely source." if mesh else "")
         if 0 < value < 0x10000:
             return (f"The game read {describe_step_place(last, names)} expecting a pointer and found the small number "
                     f"{value}: the data there is not what the game expects.{in_mesh}")
@@ -265,11 +282,17 @@ def value_html(raw, base, integer=False):
     what = number(v) if integer else looks(v, base)
     t = logged_type(raw)
     head = f"Value in the log: <code>{v:#x}</code>" + (f", {html.escape(friendly(t))}" if t else f": {html.escape(what)}")
-    recs = "".join(f'<div class="rec">{html.escape(x)}</div>' for x in record_lines(raw))
+    recs = "".join(f'<div class="rec">{html.escape(x)}</div>' for x in record_lines(raw) if not x.startswith("Modified by"))
+    rp = record_plugins(raw)
+    if rp:
+        first, last, chain = rp
+        edits = f", edited by {len(chain)} plugins" if len(chain) > 2 else ""
+        recs += (f'<div class="rec">The game uses the version from <b>{html.escape(last)}</b>'
+                 + (f" (the record comes from {html.escape(first)}{edits})" if last != first else "") + ".</div>")
     return f'<div class="val">{head}</div>{recs}'
 
 
-def write(path, crash, frames, at_fault, items, short_lines, fname):
+def write(path, crash, frames, at_fault, items, short_lines, fname, data=None):
     names = gamenames.Names()
     fn = lambda n: names.function(frames[n]["f"], frames[n]["id"]) or f"function {frames[n]['f']:x}"
     paths = {it["reg"]: game_path(it["path"], names, fn(it["m"])) for it in items if it["path"]}
@@ -326,6 +349,26 @@ def write(path, crash, frames, at_fault, items, short_lines, fname):
         if probable and mod != GAME and mod not in dlls and not SYSTEM_DLLS.match(mod):
             dlls.append(mod)
     out.append("<p>SKSE plugins and other DLLs on the call stack: " + (", ".join(f"<b>{e(d)}</b>" for d in dlls) or "none") + ".</p>")
+    on_path = [s["raw"] for p in paths.values() for s in p[0] if s["raw"]]
+    editors = []
+    for raw in on_path:
+        for x in (record_plugins(raw) or (None, None, []))[2]:
+            if x not in editors:
+                editors.append(x)
+    if editors:
+        out.append("<p>Plugins that edit the records on the crash path (last one wins): " + " &rarr; ".join(f"<b>{e(x)}</b>" for x in editors) + ".</p>")
+    if data:
+        import plugins
+        out.append("<h2>Your files</h2><ul>")
+        for nif in dict.fromkeys(n for raw in on_path for n in meshes(raw)):
+            loose, arcs = plugins.mesh_source(data, nif)
+            src = ("a loose file in Data\\meshes, which overrides " + (", ".join(arcs) if arcs else "nothing else") if loose
+                   else ("the archive " + arcs[-1] + (" (also in " + ", ".join(arcs[:-1]) + ")" if len(arcs) > 1 else "")) if arcs
+                   else "no file this tool can find (under a mod manager, point --data at the folder the game sees)")
+            out.append(f"<li>The mesh <b>{e(nif)}</b> comes from {e(src)}.</li>")
+        found = plugins.plugin_findings(data, plugins.load_order(crash.text))
+        out += [f"<li>{e(x)}</li>" for x in found] or ["<li>No plugin in the load order has a known header problem.</li>"]
+        out.append("</ul>")
     recs = relevant_records(crash.text)
     if recs:
         out.append("<p>Records and objects Crash Logger found nearby (they may or may not be involved):</p><table>"

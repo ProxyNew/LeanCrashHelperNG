@@ -302,7 +302,7 @@ def operand_regs(insn):
     return [(r, "index" if k and role == "address" and len(regs) == 2 else role) for k, (r, role) in enumerate(regs)]
 
 
-def explain(crash, exe_path, html=None):
+def explain(crash, exe_path, html=None, data=None):
     if crash.exception is None:
         return ["Not explained: the log has no 'Unhandled exception' line."]
     if crash.version != VERSION:
@@ -351,7 +351,7 @@ def explain(crash, exe_path, html=None):
             e = crash.stack.get(prev["rsp"] + key) if isinstance(key, int) and v.startswith("entry ") else None
             if e:
                 fr["live"][v[6:]] = e
-    return report(crash, frames, at_fault, html)
+    return report(crash, frames, at_fault, html, data)
 
 
 def lift(v, frames, n):
@@ -383,7 +383,7 @@ def key(v):
     return repr(v)
 
 
-def report(crash, frames, at_fault, html=None):
+def report(crash, frames, at_fault, html=None, data=None):
     # every live value the log shows, under the term it has in the outermost frame it lifts to
     known = {}
     for n, fr in enumerate(frames):
@@ -408,7 +408,7 @@ def report(crash, frames, at_fault, html=None):
     lines = short_text(crash, frames, at_fault, items)
     if html:
         import report as page
-        page.write(html, crash, frames, at_fault, items, lines, fname)
+        page.write(html, crash, frames, at_fault, items, lines, fname, data)
     return lines
 
 
@@ -487,11 +487,13 @@ def main():
     a.add_argument("log")
     a.add_argument("--exe", default=os.environ.get("CRASHEXPLAIN_EXE"))
     a.add_argument("--html", metavar="FILE", help="also write the explanation for a person, in game terms, to an HTML page")
+    a.add_argument("--data", metavar="DIR", help="with --html: the game's Data folder, read to find where meshes come from "
+                   "and plugins with known header problems")
     o = a.parse_args()
     if not o.exe:
         sys.exit("give --exe or set CRASHEXPLAIN_EXE to the unpacked SkyrimSE.exe 1.6.1170")
     crash = Crash(open(o.log, encoding="utf-8", errors="replace").read())
-    lines = explain(crash, o.exe, o.html)
+    lines = explain(crash, o.exe, o.html, o.data)
     print("\n".join(lines))
 
 

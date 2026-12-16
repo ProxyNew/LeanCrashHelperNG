@@ -20,19 +20,25 @@ Here: the faulting read indexes the array at `+0x28` of an ActorKnowledge taken 
 with an index that is negative as a 32-bit number. A second log of the same run, which faults in `VCRUNTIME140.dll`,
 shows the same function copying from the same array: two crashes, one cause.
 
-Version 0.3.0.
+Version 0.4.0.
 
 ## Use
 
 ```
-python -I crashexplain.py <crash log> --exe <unpacked SkyrimSE.exe 1.6.1170> [--html <page.html>]
+python -I crashexplain.py <crash log> --exe <unpacked SkyrimSE.exe 1.6.1170> [--html <page.html> [--data <Skyrim>\Data]]
 ```
 
 `--html` also writes the explanation for a person as one page, in the game's and a modder's terms: a one-line verdict
 (what the game expected and what it found), the game system the crash is in, each step of where the bad value came
 from named by the game's own classes and fields ("the list pendingRefs of the NavMeshObstacleManager: a list of placed
 objects"), the log's values described ("two decimal numbers, not an address"), the SKSE plugins on the call stack, the
-records and plugin files Crash Logger found nearby, and how sure the steps are. The kernel's own notes sit under
+records and plugin files Crash Logger found nearby, which plugin's version of each record on the crash path the game
+used (the last in Crash Logger's "Modified by" chain), and how sure the steps are.
+
+`--data` reads the player's Data folder (read only): for each mesh on the crash path, whether a loose file or which
+archive supplies it, and, for every plugin in the log's load order, the header problems known to crash: a plugin
+saved in the old LE format (form version 43) and a light (ESL) plugin that adds records with IDs above 0xFFF. Under
+MO2, point it at the folder the game sees; the tool does not name the mod folder a file came from. The kernel's own notes sit under
 "Technical details".
 
 The names need two tables in `cache/`, neither shipped here:
@@ -83,6 +89,8 @@ function starts.
   are community reverse engineering and can be wrong.
 - The verdict line covers a few patterns (null, two floats, an invalid address read as a function table, a negative
   index, a call to 0); other crashes get the steps without a verdict.
+- `--data` reads only uncompressed plugin headers and record headers, and archives of version 104 and 105 with stored
+  names; a mesh's source ignores the order the game loads archives in when several hold it (it lists them all).
 - A call stack is followed only through probable game frames in an unbroken run from the first one.
 
 Every statement rests on the kernel's premises (`kernel/RULES.md`).

@@ -7,6 +7,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import crashexplain as c  # noqa: E402
 import gamenames  # noqa: E402
 import report  # noqa: E402
+import plugins  # noqa: E402
+import struct  # noqa: E402
+import tempfile  # noqa: E402
 
 LOG = """Skyrim SSE v1.6.1170
 CrashLoggerSSE v1-25-0-0
@@ -80,6 +83,56 @@ class Values(unittest.TestCase):
         p = c.subst(c.parse_value("[arg(rcx)+0x28]+0x0")[1], {"rcx": c.parse_value("[image 31a7530]+0x10")})
         self.assertEqual(p, ("load", ("load", ("image", 0), 0x31a7530), 0x38))
 
+
+
+def tes4(form, flags, masters, records=()):
+    body = b"".join(b"MAST" + struct.pack("<H", len(m) + 1) + m.encode() + b"\0" + b"DATA\x08\0" + bytes(8) for m in masters)
+    out = b"TES4" + struct.pack("<IIIHHHH", len(body), flags, 0, 0, 0, form, 0) + body
+    for fid in records:
+        out += b"STAT" + struct.pack("<IIIHHHH", 0, 0, fid, 0, 0, 44, 0)
+    return out
+
+
+def bsa(files):
+    """A minimal version-105 archive holding files {folder: [names]}."""
+    folders = list(files)
+    names = b"".join(n.encode() + b"\0" for f in folders for n in files[f])
+    nfiles = sum(len(v) for v in files.values())
+    head = b"BSA\0" + struct.pack("<IIIIIII", 105, 36, 3, len(folders), nfiles, 0, len(names)) + struct.pack("<I", 0)
+    recs = b"".join(struct.pack("<QIIQ", 0, len(files[f]), 0, 0) for f in folders)
+    blocks = b"".join(bytes([len(f) + 1]) + f.encode() + b"\0" + bytes(16 * len(files[f])) for f in folders)
+    return head + recs + blocks + names
+
+
+def put(path, data):
+    with open(path, "wb") as f:
+        f.write(data)
+
+
+class PluginTests(unittest.TestCase):
+    def test_header_and_findings(self):
+        with tempfile.TemporaryDirectory() as d:
+            put(os.path.join(d, "Old.esp"), tes4(43, 0, ["Skyrim.esm"]))
+            put(os.path.join(d, "Light.esp"), tes4(44, 0x200, ["Skyrim.esm"], [0x01000801, 0x01001000, 0x00012345]))
+            self.assertEqual(plugins.header(os.path.join(d, "Old.esp")), (43, False, ["Skyrim.esm"]))
+            found = plugins.plugin_findings(d, ["Skyrim.esm", "Old.esp", "Light.esp"])
+            self.assertEqual(len(found), 2)
+            self.assertIn("form version 43", found[0])
+            self.assertIn("adds 1 record(s)", found[1])
+
+    def test_mesh_in_archive_and_loose(self):
+        with tempfile.TemporaryDirectory() as d:
+            put(os.path.join(d, "A.bsa"), bsa({"meshes\\landscape\\rocks": ["rockcliff01.nif"]}))
+            self.assertEqual(plugins.mesh_source(d, "Landscape\\Rocks\\RockCliff01.nif"), (False, ["A.bsa"]))
+            os.makedirs(os.path.join(d, "meshes", "Landscape", "Rocks"))
+            put(os.path.join(d, "meshes", "Landscape", "Rocks", "RockCliff01.nif"), b"")
+            self.assertEqual(plugins.mesh_source(d, "Landscape\\Rocks\\RockCliff01.nif"), (True, ["A.bsa"]))
+
+    def test_log_parts(self):
+        self.assertEqual(plugins.load_order("PLUGINS:\n\tLight: 1\tRegular: 1\n\t[ 0]     Skyrim.esm\n\t[FE:  0] A.esl\n"),
+                         ["Skyrim.esm", "A.esl"])
+        raw = (0, "", ['File: "Skyrim.esm"', "Modified by: Skyrim.esm -> Update.esm -> Rocks.esp"])
+        self.assertEqual(report.record_plugins(raw), ("Skyrim.esm", "Rocks.esp", ["Skyrim.esm", "Update.esm", "Rocks.esp"]))
 
 if __name__ == "__main__":
     unittest.main()

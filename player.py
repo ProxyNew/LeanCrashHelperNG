@@ -2,12 +2,14 @@
 and opens the page. It asks for the folder of the logs only when there is none in the usual places, and remembers it."""
 import ctypes
 import glob
+import html
 import os
 import sys
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import history  # noqa: E402
 import leancrashhelper  # noqa: E402
 SAVED = os.path.join(HERE, "..", "log-folder.txt")
 
@@ -47,6 +49,12 @@ def main():
     print(f"Reading {log}\n")
     print("\n".join(leancrashhelper.explain_file(log, page)))
     if os.path.exists(page):
+        logs = history.read(glob.glob(os.path.join(glob.escape(os.path.dirname(log)), "crash-*.log")))
+        this = next((x["site"] for x in history.read([log])), None)
+        if len(logs) > 1 and any(x["site"] == this for x in logs):
+            with open(page, "a", encoding="utf-8") as f:
+                f.write("<h2>This crash among your other crash logs</h2><p>A change listed here is a lead, not proof.</p>"
+                        f"<pre style=\"white-space:pre-wrap\">{html.escape(chr(10).join(history.report(logs, this)))}</pre>")
         print(f"\nThe whole explanation: {page}")
         os.startfile(page)
 

@@ -57,14 +57,15 @@ def names(xs, cap=8):
     return ", ".join(xs[:cap]) + (f" and {len(xs) - cap} more" if len(xs) > cap else "")
 
 
-def report(logs):
+def report(logs, site=None):
+    """Every place, or only the one given."""
     if not logs:
         return ["No crash logs with an exception line."]
     kinds = defaultdict(list)
     for i, x in enumerate(logs):
         kinds[x["site"]].append(i)
     out = [f"{len(logs)} crashes from {logs[0]['time']} to {logs[-1]['time']}, {len(kinds)} different places."]
-    for idx in sorted(kinds.values(), key=len, reverse=True):
+    for idx in [kinds[site]] if site in kinds else sorted(kinds.values(), key=len, reverse=True):
         first, last = idx[0], idx[-1]
         out.append(f"\n{len(idx)} x {logs[first]['what']}")
         out.append(f"  first {logs[first]['time']}, last {logs[last]['time']}")

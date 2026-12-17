@@ -561,8 +561,8 @@ def tell(crash, items, frames, names):
                  "Check that each is up to date, then turn them off one at a time to test."] if any(s.sort == "dll" for s in far) else [])
         steps = ([f"It happened in {area}. Test these first: {AREA[area]}."] if area else []) + test + [x for s in far for x in s.steps] + [
             "If you added, updated or removed a mod shortly before this, undo that first.",
-            "If it crashes again, run <code>history.py</code> on your crash logs: it shows whether it is the same crash, and which mods "
-            "changed just before it first happened."]
+            "If it crashes again, explain the new log too: with several logs in the folder the page ends with whether it is the same crash, "
+            "and which mods changed just before it first happened."]
     return fault(crash, items, frames, names) + (f" It happened in {area}." if area and not steps[0].startswith("It happened") else ""), who, steps
 
 

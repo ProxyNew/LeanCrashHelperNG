@@ -20,4 +20,6 @@ target_link_options(HookTest PRIVATE /INCREMENTAL:NO)  # it patches its own func
 enable_testing()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME hooks COMMAND HookTest)
+add_test(NAME hooks_chained COMMAND HookTest chained)
+set_tests_properties(hooks_chained PROPERTIES DEPENDS hooks RUN_SERIAL TRUE)  # both write the same files
 add_test(NAME reader COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/test_reader.py $<TARGET_FILE_DIR:Explain>)

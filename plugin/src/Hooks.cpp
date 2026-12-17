@@ -225,6 +225,10 @@ namespace
 	// write its log. A second thread that crashes meanwhile goes straight on.
 	LONG WINAPI OnCrash(EXCEPTION_POINTERS* e)
 	{
+		static thread_local bool inside;
+		if (inside)  // a filter that calls the one it replaced can lead back here
+			return EXCEPTION_CONTINUE_SEARCH;
+		inside = true;
 		if (!InterlockedExchange(&g_busy, 1)) {
 			__try {
 				Report(e);

@@ -106,13 +106,26 @@ int Check()
 	const int          result = CheckSnapshot(g_memory);
 	const ULONGLONG    start = GetTickCount64();
 	snapshot::Write(&both);
-	if (GetTickCount64() - start > 3000)
+	if (GetTickCount64() - start > 250)  // under the 500 ms after which saving stops
 		return printf("FAIL: a snapshot took %llu ms\n", GetTickCount64() - start), 1;
 	return result;
 }
 
-int main()
+// Another crash logger without Crash Logger: added after the plugin, its filter calls the one it replaced, so the two lead to each other
+LPTOP_LEVEL_EXCEPTION_FILTER g_before;
+
+LONG WINAPI Chained(EXCEPTION_POINTERS* e)
 {
+	static int calls;
+	if (++calls > 2)
+		puts("FAIL: the filters call each other without end"), ExitProcess(1);
+	g_before(e);
+	ExitProcess(Check());
+}
+
+int main(int argc, char**)
+{
+	const bool chained = argc > 1;
 	char dir[MAX_PATH];
 	GetModuleFileNameA(nullptr, dir, MAX_PATH);
 	*(strrchr(dir, '\\') + 1) = 0;
@@ -132,11 +145,16 @@ int main()
 	CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(INFINITE); return 0; }, nullptr, 0, nullptr));
 	Sleep(50);
 	// Like Crash Logger: at every error puts its filter for unhandled ones in place. That runs after the plugin's, and the test ends in it
-	AddVectoredExceptionHandler(1, [](EXCEPTION_POINTERS*) -> LONG {
+	if (!chained) AddVectoredExceptionHandler(1, [](EXCEPTION_POINTERS*) -> LONG {
 		SetUnhandledExceptionFilter([](EXCEPTION_POINTERS*) -> LONG { ExitProcess(Check()); });
 		return EXCEPTION_CONTINUE_SEARCH;
 	});
 	AddVectoredExceptionHandler(0, &hooks::OnException);
+	if (chained) AddVectoredExceptionHandler(0, [](EXCEPTION_POINTERS*) -> LONG {
+		if (const auto before = SetUnhandledExceptionFilter(Chained); before != Chained)
+			g_before = before;
+		return EXCEPTION_CONTINUE_SEARCH;
+	});
 	const ULONGLONG start = GetTickCount64();
 	for (int i = 0; i < 10000; ++i) {
 		__try {

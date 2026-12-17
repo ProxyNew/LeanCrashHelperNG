@@ -35,8 +35,8 @@ namespace
 	};
 
 	wchar_t   g_out[MAX_PATH];
-	uintptr_t g_roots[4096], g_done[32];
-	size_t    g_nRoots, g_nDone, g_nBlocks, g_nRegions;
+	uintptr_t g_roots[4096];
+	size_t    g_nRoots, g_nBlocks, g_nRegions;
 	Work*     g_w;
 	HANDLE    g_file;
 	ULONGLONG g_until;  // saving memory stops then with what it has: the game stands still meanwhile
@@ -138,10 +138,6 @@ namespace snapshot
 		const size_t    roots = g_nRoots;
 		const uintptr_t fault = reinterpret_cast<uintptr_t>(e->ExceptionRecord->ExceptionAddress);
 		g_nRoots = 0;
-		const auto done = g_done + std::min(g_nDone, std::size(g_done));  // not the empty slots: a call through a null pointer faults at 0
-		if (std::find(g_done, done, fault) != done)
-			return;  // an error some code handles again and again costs one snapshot
-		g_done[g_nDone++ % std::size(g_done)] = fault;
 		g_w = static_cast<Work*>(VirtualAlloc(nullptr, sizeof(Work), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
 		if (!g_w)
 			return;

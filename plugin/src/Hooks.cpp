@@ -6,6 +6,7 @@
 // pointer that is not an import slot, is code another DLL wrote. Bytes changed into anything else are not seen.
 #include "Snapshot.h"
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -25,11 +26,7 @@ namespace
 	uintptr_t             g_scanned[64];
 	int                   g_nScanned, g_hooks;
 	volatile LONG         g_busy;
-	uintptr_t             g_lastAt;
-	ULONGLONG             g_lastTick;
-	DWORD                 g_lastThread;
-	const EXCEPTION_RECORD* g_lastRecord;
-	EXCEPTION_RECORD      g_last;
+	std::atomic<LPTOP_LEVEL_EXCEPTION_FILTER> g_next;  // the filter ours replaced: Crash Logger's
 
 	void Put(const char* fmt, ...)
 	{
@@ -201,32 +198,6 @@ namespace
 		return true;
 	}
 
-	// Whether the last reported crash is still being handled, which makes it the one to keep: Crash Logger raises and
-	// catches exceptions of its own while it writes its log, on worker threads too. Windows keeps a crash's record on the
-	// stack of the thread that crashed, above everything the handlers push, until the handling ends.
-	bool StillHandled(const EXCEPTION_POINTERS* e)
-	{
-		if (!g_lastThread || GetTickCount64() - g_lastTick > 60000)
-			return false;
-		uintptr_t sp = e->ContextRecord->Rsp;
-		if (g_lastThread != GetCurrentThreadId()) {
-			const HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, g_lastThread);
-			if (!thread)
-				return false;
-			CONTEXT c{};
-			c.ContextFlags = CONTEXT_CONTROL;
-			if (SuspendThread(thread) != static_cast<DWORD>(-1)) {
-				if (GetThreadContext(thread, &c))
-					sp = c.Rsp;
-				ResumeThread(thread);
-			}
-			CloseHandle(thread);
-		}
-		const uintptr_t  at = reinterpret_cast<uintptr_t>(g_lastRecord);
-		EXCEPTION_RECORD now;  // copied by Windows: the thread may end meanwhile and take its stack with it
-		return sp < at && at - sp < 0x100000 && ReadProcessMemory(GetCurrentProcess(), g_lastRecord, &now, sizeof now, nullptr) && !memcmp(&now, &g_last, sizeof now);
-	}
-
 	void Report(const EXCEPTION_POINTERS* e)
 	{
 		SYSTEMTIME now;
@@ -250,32 +221,30 @@ namespace
 		CloseHandle(f);
 	}
 
-	// Both files. The same address within two seconds is written once, so an exception some code handles again and again
-	// costs little.
-	void Write(const EXCEPTION_POINTERS* e)
+	// Windows calls this when nothing handled an error, so the game is about to end: writes both files, then lets Crash Logger
+	// write its log. A second thread that crashes meanwhile goes straight on.
+	LONG WINAPI OnCrash(EXCEPTION_POINTERS* e)
 	{
-		const uintptr_t at = reinterpret_cast<uintptr_t>(e->ExceptionRecord->ExceptionAddress);
-		const ULONGLONG tick = GetTickCount64();
-		if (at == g_lastAt && tick - g_lastTick < 2000)
-			return;
-		__try {
-			if (StillHandled(e))
-				return;
-			g_lastAt = at, g_lastTick = tick, g_lastThread = GetCurrentThreadId(), g_lastRecord = e->ExceptionRecord, g_last = *g_lastRecord;
-			Report(e);
-		} __except (EXCEPTION_EXECUTE_HANDLER) {
+		if (!InterlockedExchange(&g_busy, 1)) {
+			__try {
+				Report(e);
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+			}
+			__try {
+				snapshot::Write(e);
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+			}
 		}
-		__try {
-			snapshot::Write(e);
-		} __except (EXCEPTION_EXECUTE_HANDLER) {
-		}
+		const auto next = g_next.load();
+		return next ? next(e) : EXCEPTION_CONTINUE_SEARCH;
 	}
 
 }  // namespace
 
 namespace hooks
 {
-	// A crash-type exception: write the files, then let every other handler (Crash Logger's) run as before.
+	// Every error comes here first, also those some code recovers from, so this only puts OnCrash in front of the filter for
+	// unhandled errors. Crash Logger does the same with its own at each error, in a handler that runs before this one.
 	LONG CALLBACK OnException(EXCEPTION_POINTERS* e)
 	{
 		switch (e->ExceptionRecord->ExceptionCode) {
@@ -283,14 +252,9 @@ namespace hooks
 		case EXCEPTION_ILLEGAL_INSTRUCTION:
 		case EXCEPTION_PRIV_INSTRUCTION:
 		case EXCEPTION_INT_DIVIDE_BY_ZERO:
-			break;
-		default:
-			return EXCEPTION_CONTINUE_SEARCH;
+			if (const auto before = SetUnhandledExceptionFilter(OnCrash); before != OnCrash)
+				g_next = before;
 		}
-		if (InterlockedExchange(&g_busy, 1))  // another thread's crash is being written, or this one is our own fault
-			return EXCEPTION_CONTINUE_SEARCH;
-		Write(e);
-		InterlockedExchange(&g_busy, 0);
 		return EXCEPTION_CONTINUE_SEARCH;
 	}
 

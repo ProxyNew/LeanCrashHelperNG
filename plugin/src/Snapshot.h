@@ -8,5 +8,5 @@ namespace snapshot
 {
 	void Setup(const wchar_t* out);
 	void Root(uintptr_t place);              // a game global the code on the call stack names: saved, and followed like a register
-	void Write(const EXCEPTION_POINTERS* e);  // once per fault address and session
+	void Write(const EXCEPTION_POINTERS* e);
 }  // namespace snapshot

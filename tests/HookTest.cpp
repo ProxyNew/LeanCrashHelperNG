@@ -76,61 +76,15 @@ int CheckSnapshot(const wchar_t* path)
 	return 0;
 }
 
-int main()
+char    g_out[MAX_PATH];
+wchar_t g_memory[MAX_PATH];
+
+int Check()
 {
-	char dir[MAX_PATH];
-	GetModuleFileNameA(nullptr, dir, MAX_PATH);
-	*(strrchr(dir, '\\') + 1) = 0;
-	char out[MAX_PATH];
-	snprintf(out, sizeof out, "%sLeanCrashHelperNG-hooks.txt", dir);
-	DeleteFileA(out);
-	g_into = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetVersion"));
-	wchar_t wout[MAX_PATH];
-	MultiByteToWideChar(CP_ACP, 0, out, -1, wout, MAX_PATH);
-	hooks::Setup(wout);
-	wchar_t wmemory[MAX_PATH];
-	swprintf_s(wmemory, L"%.*sLeanCrashHelperNG-memory.bin", static_cast<int>(wcsrchr(wout, L'\\') + 1 - wout), wout);
-	DeleteFileW(wmemory);
-	snapshot::Setup(wmemory);
-	char* text2 = static_cast<char*>(_aligned_malloc(4096, 256));  // in one block of the snapshot: blocks next to each other in memory need not be in the file
-	for (size_t i = 0; i < sizeof kMark; ++i) text2[i] = kMark[i] ^ 0x55;  // kept apart from the constant in this exe
-	char** object = static_cast<char**>(calloc(64, sizeof(char*)));
-	object[20] = text2, g_chain = object, text2 = nullptr, object = nullptr;
-	CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(INFINITE); return 0; }, nullptr, 0, nullptr));
-	Sleep(50);
-	AddVectoredExceptionHandler(1, &hooks::OnException);
-	AddVectoredExceptionHandler(0, [](EXCEPTION_POINTERS* e) -> LONG {  // like Crash Logger, raises and handles exceptions of its own
-		if (e->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
-			const auto probe = [](void*) -> DWORD {
-				__try {
-					RaiseException(EXCEPTION_INT_DIVIDE_BY_ZERO, 0, 0, nullptr);
-				} __except (EXCEPTION_EXECUTE_HANDLER) {
-				}
-				return 0;
-			};
-			probe(nullptr);
-			const HANDLE worker = CreateThread(nullptr, 0, probe, nullptr, 0, nullptr);
-			WaitForSingleObject(worker, 5000);
-			CloseHandle(worker);
-		}
-		return EXCEPTION_CONTINUE_SEARCH;
-	});
-	// The trampoline: within 2 GB of this image so a rel32 reaches it, holding jmp [rip+0] -> g_into.
 	const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
-	for (uintptr_t a = base - 0x10000000; !g_tramp && a > base - 0x70000000; a -= 0x100000)
-		g_tramp = static_cast<uint8_t*>(VirtualAlloc(reinterpret_cast<void*>(a), 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
-	if (!g_tramp)
-		return puts("FAIL: no trampoline memory near the image"), 1;
-	const uint8_t jmp[6] = { 0xFF, 0x25, 0, 0, 0, 0 };
-	memcpy(g_tramp, jmp, 6);
-	memcpy(g_tramp + 6, &g_into, 8);
-	__try {
-		Caller();
-	} __except (EXCEPTION_EXECUTE_HANDLER) {
-	}
 	char  text[4096] = {};
 	FILE* f = nullptr;
-	fopen_s(&f, out, "rb");
+	fopen_s(&f, g_out, "rb");
 	if (!f)
 		return puts("FAIL: no report written"), 1;
 	fread(text, 1, sizeof text - 1, f);
@@ -149,10 +103,58 @@ int main()
 	EXCEPTION_RECORD x{ .ExceptionCode = EXCEPTION_ILLEGAL_INSTRUCTION, .ExceptionAddress = &c };
 	for (int i = 0; i < 17; ++i) (&c.Rax)[i] = static_cast<DWORD64>(-1100);
 	EXCEPTION_POINTERS both{ &x, &c };
-	const int          result = CheckSnapshot(wmemory);
+	const int          result = CheckSnapshot(g_memory);
 	const ULONGLONG    start = GetTickCount64();
 	snapshot::Write(&both);
 	if (GetTickCount64() - start > 3000)
 		return printf("FAIL: a snapshot took %llu ms\n", GetTickCount64() - start), 1;
 	return result;
+}
+
+int main()
+{
+	char dir[MAX_PATH];
+	GetModuleFileNameA(nullptr, dir, MAX_PATH);
+	*(strrchr(dir, '\\') + 1) = 0;
+	snprintf(g_out, sizeof g_out, "%sLeanCrashHelperNG-hooks.txt", dir);
+	DeleteFileA(g_out);
+	g_into = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetVersion"));
+	wchar_t wout[MAX_PATH];
+	MultiByteToWideChar(CP_ACP, 0, g_out, -1, wout, MAX_PATH);
+	hooks::Setup(wout);
+	swprintf_s(g_memory, L"%.*sLeanCrashHelperNG-memory.bin", static_cast<int>(wcsrchr(wout, L'\\') + 1 - wout), wout);
+	DeleteFileW(g_memory);
+	snapshot::Setup(g_memory);
+	char* text2 = static_cast<char*>(_aligned_malloc(4096, 256));  // in one block of the snapshot: blocks next to each other in memory need not be in the file
+	for (size_t i = 0; i < sizeof kMark; ++i) text2[i] = kMark[i] ^ 0x55;  // kept apart from the constant in this exe
+	char** object = static_cast<char**>(calloc(64, sizeof(char*)));
+	object[20] = text2, g_chain = object, text2 = nullptr, object = nullptr;
+	CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(INFINITE); return 0; }, nullptr, 0, nullptr));
+	Sleep(50);
+	// Like Crash Logger: at every error puts its filter for unhandled ones in place. That runs after the plugin's, and the test ends in it
+	AddVectoredExceptionHandler(1, [](EXCEPTION_POINTERS*) -> LONG {
+		SetUnhandledExceptionFilter([](EXCEPTION_POINTERS*) -> LONG { ExitProcess(Check()); });
+		return EXCEPTION_CONTINUE_SEARCH;
+	});
+	AddVectoredExceptionHandler(0, &hooks::OnException);
+	const ULONGLONG start = GetTickCount64();
+	for (int i = 0; i < 10000; ++i) {
+		__try {
+			*g_null = 1;
+		} __except (EXCEPTION_EXECUTE_HANDLER) {
+		}
+	}
+	if (GetTickCount64() - start > 2000 || GetFileAttributesA(g_out) != INVALID_FILE_ATTRIBUTES || GetFileAttributesW(g_memory) != INVALID_FILE_ATTRIBUTES)
+		return puts("FAIL: errors the program recovered from took long or left a file"), 1;
+	// The trampoline: within 2 GB of this image so a rel32 reaches it, holding jmp [rip+0] -> g_into.
+	const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+	for (uintptr_t a = base - 0x10000000; !g_tramp && a > base - 0x70000000; a -= 0x100000)
+		g_tramp = static_cast<uint8_t*>(VirtualAlloc(reinterpret_cast<void*>(a), 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+	if (!g_tramp)
+		return puts("FAIL: no trampoline memory near the image"), 1;
+	const uint8_t jmp[6] = { 0xFF, 0x25, 0, 0, 0, 0 };
+	memcpy(g_tramp, jmp, 6);
+	memcpy(g_tramp + 6, &g_into, 8);
+	Caller();
+	return puts("FAIL: the crash did not end the program"), 1;
 }

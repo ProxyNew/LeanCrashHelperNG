@@ -38,9 +38,9 @@ The reader has no list of known crashes. It translates every kind of error, valu
 answer from those parts. A suspect is *part of the crash* when it is the failing code, or supplied or held the failing
 value. Anything else is shown as a lead.
 
-The plugin hooks no game function and reads no game address, so one DLL serves SE, AE and VR. It cannot tell a crash from
-a memory error that a mod causes and recovers from, so it writes its files then too. That holds up the thread with the
-error for up to about 0.4 seconds, normally once per place in the code.
+The plugin hooks no game function and reads no game address, so one DLL serves SE, AE and VR. It writes its files only when
+an error ends the game: Windows calls it just before Crash Logger. An error that a mod causes and recovers from leaves no file
+and no pause. Crash Logger also catches a few kinds of crash in other ways; those are explained without the plugin's files.
 
 ## Build
 
@@ -76,7 +76,7 @@ downloads. [Data.cpp](plugin/reader/Data.cpp) describes their format.
 - Class, field and function names come from CommonLibSSE-NG, which is community reverse engineering and can be wrong.
   1.6.1170 is the reference; the other versions have fewer names and fewer functions covered.
 - A hook inside a small game function without unwind data is not listed.
-- Nothing is recorded after a stack overflow or an unhandled C++ error; the log alone is explained.
+- The plugin saves nothing after a stack overflow or an unhandled C++ error; the page then comes from the log and the data file.
 
 ## Licence
 

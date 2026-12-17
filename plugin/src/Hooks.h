@@ -8,5 +8,5 @@
 namespace hooks
 {
 	void          Setup(const wchar_t* out);           // the game image is this process's exe; the report goes to out
-	LONG CALLBACK OnException(EXCEPTION_POINTERS* e);  // a vectored handler: writes the report, never handles the crash
+	LONG CALLBACK OnException(EXCEPTION_POINTERS* e);  // a vectored handler, to run last: has both files written if the error ends the game
 }  // namespace hooks

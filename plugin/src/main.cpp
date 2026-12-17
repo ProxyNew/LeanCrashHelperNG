@@ -4,9 +4,9 @@
 
 void MessageHandler(SKSE::MessagingInterface::Message* a_message)
 {
-	// After every plugin's own setup, so this handler runs before theirs (Crash Logger's)
+	// After every plugin's own setup and as the last handler, so it runs after Crash Logger's
 	if (a_message->type == SKSE::MessagingInterface::kPostPostLoad) {
-		AddVectoredExceptionHandler(1, &hooks::OnException);
+		AddVectoredExceptionHandler(0, &hooks::OnException);
 	}
 }
 

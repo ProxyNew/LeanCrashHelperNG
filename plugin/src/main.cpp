@@ -10,10 +10,9 @@ void MessageHandler(SKSE::MessagingInterface::Message* a_message)
 	}
 }
 
-// The folder LEANCrashHelper.ini names, or nothing. Read here because GetPrivateProfileString does not know UTF-8.
-std::filesystem::path Folder()
+// What LEANCrashHelper.ini sets for a key, or nothing. Read here because GetPrivateProfileString does not know UTF-8.
+std::wstring Setting(std::string_view key)
 {
-	constexpr std::string_view key = "Folder";
 	std::ifstream              in("Data/SKSE/Plugins/LEANCrashHelper.ini");
 	for (std::string line; std::getline(in, line);) {
 		const size_t equals = line.find('='), from = line.find_first_not_of(" \t\r", equals + 1), last = line.find_last_not_of(" \t\r");
@@ -24,6 +23,27 @@ std::filesystem::path Folder()
 		}
 	}
 	return {};
+}
+
+// Starts the reader beside this plugin. It waits, hidden, for the game to end, and opens a page when there is a new crash log.
+// Started here and not at the crash, so nothing more runs in a crashed game and crashes no handler sees are covered too.
+void StartReader(const std::filesystem::path& a_logs)
+{
+	std::error_code error;
+	const auto      home = std::filesystem::absolute("Data/SKSE/Plugins/LEANCrashHelper", error);
+	const auto      python = home / L"python\\pythonw.exe";
+	if (!std::filesystem::exists(python, error)) {
+		return;
+	}
+	// The "." keeps a folder's last backslash from escaping the quote
+	auto command = std::format(LR"("{}" -I -B -X utf8 "{}" --watch {} "{}")", python.wstring(), (home / L"app\\player.py").wstring(),
+		GetCurrentProcessId(), (a_logs / L".").wstring());
+	STARTUPINFOW        startup{ .cb = sizeof(startup) };
+	PROCESS_INFORMATION process{};
+	if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
+		CloseHandle(process.hThread);
+		CloseHandle(process.hProcess);
+	}
 }
 
 SKSEPluginInfo(
@@ -40,7 +60,7 @@ SKSEPluginInfo(
 	// Where Crash Logger writes: Documents\My Games\<game>\SKSE, or the folder the player set for both
 	auto            dir = logger::log_directory();
 	std::error_code error;
-	if (const auto set = Folder(); std::filesystem::is_directory(set, error)) {
+	if (const std::filesystem::path set = Setting("Folder"); std::filesystem::is_directory(set, error)) {
 		dir = set;
 	}
 	if (!dir) {
@@ -48,5 +68,8 @@ SKSEPluginInfo(
 	}
 	hooks::Setup((*dir / L"LEANCrashHelper-hooks.txt").c_str());
 	snapshot::Setup((*dir / L"LEANCrashHelper-memory.bin").c_str());
+	if (Setting("OpenPage") != L"no") {
+		StartReader(*dir);
+	}
 	return SKSE::GetMessagingInterface()->RegisterListener(MessageHandler);
 }

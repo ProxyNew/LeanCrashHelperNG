@@ -1,10 +1,12 @@
-"""What the player starts (LEANCrashHelper.bat in the package): explains the newest crash log, or the one dropped on it,
+"""What explains a player's crash. The plugin starts it with the game (--watch <process id> <folder of the logs>): it waits
+for the game to end and opens the page when there is a new crash log. LEANCrashHelper.bat starts it by hand: it explains the newest crash log, or the one dropped on it,
 and opens the page. It asks for the folder of the logs only when there is none in the usual places, and remembers it."""
 import ctypes
 import glob
 import html
 import os
 import sys
+import time
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,8 +45,25 @@ def find_log():
     return log
 
 
+def watch(pid, folder):
+    """Wait for the game to end -> the crash log it left, or None."""
+    start, k = time.time(), ctypes.windll.kernel32
+    k.OpenProcess.restype, k.WaitForSingleObject.argtypes = ctypes.c_void_p, (ctypes.c_void_p, ctypes.c_uint32)
+    game = k.OpenProcess(0x100000, False, pid)  # SYNCHRONIZE
+    if not game:
+        return None
+    k.WaitForSingleObject(game, 0xFFFFFFFF)
+    log = newest([os.path.normpath(folder)])
+    return log if log and os.path.getmtime(log) >= start else None
+
+
 def main():
-    log = sys.argv[1] if len(sys.argv) > 1 else find_log()
+    if sys.argv[1:2] == ["--watch"]:
+        log = watch(int(sys.argv[2]), sys.argv[3])
+        if not log:
+            return
+    else:
+        log = sys.argv[1] if len(sys.argv) > 1 else find_log()
     page = os.path.splitext(log)[0] + ".html"
     print(f"Reading {log}\n")
     print("\n".join(leancrashhelper.explain_file(log, page)))

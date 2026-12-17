@@ -1,4 +1,4 @@
-// For work on the reader, not shipped: Explain.exe <folder with the .data files> <crash log> [page] prints the explanation.
+// The reader on the command line, for the tests: Explain.exe <folder with the .data files> <crash log> [page] prints the explanation.
 // With a text file of "<log><tab><page><tab><answer file>" lines in place of the log it explains all of them.
 #include "Reader.h"
 

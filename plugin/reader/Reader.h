@@ -241,7 +241,7 @@ private:
 	u64                             base = 0;
 };
 
-// ---------------------------------------------------------------- the explanation (Explain.cpp, Narrate.cpp, Page.cpp, History.cpp)
+// ---------------------------------------------------------------- the explanation (Explain.cpp, Narrate.cpp and its parts, Page.cpp, History.cpp)
 
 struct Frame
 {

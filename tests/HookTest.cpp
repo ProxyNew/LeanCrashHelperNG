@@ -7,7 +7,7 @@
 #include <string>
 #include <windows.h>
 
-#include "../src/Snapshot.h"
+#include "Snapshot.h"
 
 uint8_t*      g_tramp;
 void*         g_into;  // where the trampoline leads: a function of another module (ntdll)

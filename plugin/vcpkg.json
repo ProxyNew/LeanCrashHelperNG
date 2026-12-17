@@ -29,10 +29,6 @@
       "name": "xbyak",
       "version>=": "7.28"
     },
-    {
-      "name": "catch2",
-      "version>=": "3.11.0"
-    },
     "liblzma",
     {
       "name": "pcre2",

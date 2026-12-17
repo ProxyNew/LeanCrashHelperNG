@@ -1,12 +1,13 @@
 """Game-side names for a crash: class fields, singletons and function names in the game's own terms.
 
-Build once for 1.6.1170 from EffectMap's CommonLibSSE-NG tables (GPL-3.0, so the result stays in cache/ and is not
-shipped):  python -I gamenames.py <EffectMap out/commonlib> <unpacked SkyrimSE.exe 1.6.1170> <CommonLibSSE-NG include>
+Build once for 1.6.1170 from tables of CommonLibSSE-NG's classes (classes.tsv, fields.tsv, virtuals.tsv, vtables.tsv,
+funcs.tsv, relocated.tsv) and dump_globals.tsv, the class of the object each global held in a running game:
+    python -I gamenames.py <folder of the tables> <unpacked SkyrimSE.exe 1.6.1170> <CommonLibSSE-NG include>
 The include folder gives the members and bases CommonLib places per runtime (its RUNTIME_DATA and RUNTIME_CAST
 accessors and RelocateMember calls); Names(version) puts them at that version's offset.
 then carry it to another version:  python -I gamenames.py carry <version> <map.tsv>
 map.tsv: one row per matched item, "<AE ID or -> <1.6.1170 RVA> <the version's RVA>" (hex RVAs, tab-separated), from
-a function and data matcher such as CreationKitMcp's version_map. Class layouts are taken as 1.6.1170's.
+a function and data matcher. Class layouts are taken as 1.6.1170's.
 """
 import os
 import re

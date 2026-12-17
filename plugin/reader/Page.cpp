@@ -1,10 +1,8 @@
 // The crash explained for a person, as one HTML page in the game's and the modder's terms. Crash Logger's values are
 // described, the kernel's path is told with the game's class and field names, and the records come from the log itself.
-#include "Reader.h"
+#include "Narrate.h"
 
 #include <cmath>
-
-static string e(const string& a_text) { return escape(a_text); }
 
 // ---------------------------------------------------------------- values
 
@@ -50,13 +48,6 @@ static string number(u64 v)
 	return n < 0 ? std::to_string(n) + ": a negative number, which is never a valid index or count" : std::to_string(v);
 }
 
-static string logged_type(const RawP& a_raw)  // the class Crash Logger read from a live value's type data, or ""
-{
-	const auto t = a_raw ? strip(re(R"(\(([^)]*)\))").match(a_raw->rest)[1]) : "";
-	const auto name = strip(rstrip(re("^`anonymous namespace'::").sub(t, [](auto&) { return ""; }), '*'));
-	return among(Strs{ "void", "size_t", "char", "int", "float" }, name) ? "" : name;
-}
-
 static Strs record_plugins(const RawP& a_raw)  // every plugin that edits a record Crash Logger printed under a value, the winning one last
 {
 	Strs files;
@@ -88,7 +79,7 @@ static string value_html(const RawP& a_raw, const Crash& a_crash, bool a_integer
 	if (!a_raw) {
 		return "";
 	}
-	const auto t = logged_type(a_raw);
+	const auto t = typed(a_raw);
 	string     out = format("<div class=\"val\">Value in the log: <code>{:#x}</code>", a_raw->v) +
 	             (!t.empty() ? ", " + e(friendly(t)) : ": " + e(a_integer ? number(a_raw->v) : looks(a_raw->v, a_crash))) + "</div>";
 	int kept = 0;
@@ -124,7 +115,7 @@ static std::vector<Step> game_path(const Path& a_path, const Names& a_names, con
 		kList,
 		kTable
 	} mode;
-	string      cur = logged_type(a_path.live), text;
+	string      cur = typed(a_path.live), text;
 	const auto& root = *a_path.root;
 	if (root.kind == Place::kLoad) {
 		const auto cls = a_names.global(root.off);
@@ -187,7 +178,7 @@ static std::vector<Step> game_path(const Path& a_path, const Names& a_names, con
 		} else {
 			text = off ? "It reads the pointer at " + at + " of that." : "It reads an entry at a position the code computes.";
 		}
-		if (const auto t = logged_type(raw); !t.empty()) {  // the log names the real class, which may be a subclass of CommonLib's
+		if (const auto t = typed(raw); !t.empty()) {  // the log names the real class, which may be a subclass of CommonLib's
 			next = kObject;
 			cls = t;
 		}
@@ -347,7 +338,7 @@ static string trace_html(const Crash& a_crash, const Trace& a_trace)
 	out += records_html(a_crash);
 
 	const auto lined = std::count_if(frames.begin(), frames.end(), [](auto& f) { return f.rsp.has_value(); });
-	out += format("<h2>How sure is this</h2><ul>\n<li>The steps are read from the game's code by the EffectMap kernel; the values are the log's. "
+	out += format("<h2>How sure is this</h2><ul>\n<li>The steps are read from the game's code; the values are the log's. "
 				  "{} of {} game functions on the call stack matched the logged stack.</li>\n",
 		lined, frames.size());
 	std::set<size_t> used{ 0 };

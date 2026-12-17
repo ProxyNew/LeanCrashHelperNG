@@ -74,7 +74,7 @@ def main():
         notices += [("CommonLibSSE-NG (GPL-3.0, the licence above), https://github.com/alandtse/CommonLibVR", read(lib, "EXCEPTIONS.md") + b"\n" + read(lib, "licenses", "LICENSE-MIT.txt")),
                     ("Zydis", read("plugin", "extern", "zydis", "Zydis.h").split(b"*/")[0])]
         for name, text in notices:
-            if name not in ("catch2", "vcpkg-cmake", "vcpkg-cmake-config"):  # only used to build
+            if name not in ("vcpkg-cmake", "vcpkg-cmake-config"):  # only used to build
                 f.write(f"\n\n{'-' * 40} {name}\n\n".encode() + text)
     print(shutil.make_archive(manual, "zip", manual))
     shutil.move(reader, plugins)

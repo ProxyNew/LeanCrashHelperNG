@@ -20,7 +20,7 @@ endif ()
 
 set(NAME "LeanCrashHelperNG")
 set(AUTHOR "ProxyNew")
-set(VERSION 0.10.0)
+set(VERSION 1.0.0)
 
 project(
 	${NAME}

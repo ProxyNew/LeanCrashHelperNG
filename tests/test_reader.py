@@ -69,7 +69,7 @@ class Reader(unittest.TestCase):
 
     def test_the_file_for_another_game_version(self):
         out = self.explain(LOG.replace("v1.6.1170", "v1.6.640"), data=True)
-        self.assertIn("has the data for 1.6.1170. If the mod page has a file for 1.6.640", out)
+        self.assertIn("the data file for Skyrim 1.6.640 is not installed (found: 1.6.1170)", out)
         self.assertIn("What to do: 1.", out)
 
     def test_a_paste_without_tabs_reads_the_same(self):

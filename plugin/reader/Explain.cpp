@@ -276,11 +276,8 @@ static Strs explain(Crash& a_crash, const File& a_page, const File& a_data)
 		return from_log(a_crash, a_page, "the game was stopped by an error a program threw, so there is no failing value to follow.");
 	}
 	Index index(a_data, a_crash.version);
-	if (index.versions.empty()) {
-		return from_log(a_crash, a_page, "the data file is missing; install LEANCrashHelper again.");
-	}
 	if (index.names.empty()) {
-		return from_log(a_crash, a_page, "the log is from Skyrim " + a_crash.name() + ", and this copy of LEANCrashHelper has the data for " + join(index.versions, ", ") + ". If the mod page has a file for " + a_crash.name() + ", install that one.");
+		return from_log(a_crash, a_page, "the data file for Skyrim " + a_crash.name() + " is not installed" + (index.versions.empty() ? "" : " (found: " + join(index.versions, ", ") + ")") + ". If the mod page has one for that version, install it beside LEANCrashHelper.exe.");
 	}
 	const auto first = std::find_if(a_crash.frames.begin(), a_crash.frames.end(), [&](auto& f) { return f.probable && f.module == a_crash.game; });
 	if (first == a_crash.frames.end() || !a_crash.base) {

@@ -1,7 +1,8 @@
 """Build the player's downloads: python -I package.py <the plugin's build folder>
 
-build/LEANCrashHelper X.Y.Z for <game version>.zip, a mod: the plugin, its settings, and the reader it starts (the program, the
-kernel's data for that version, the licences). build/LEANCrashHelper Manual X.Y.Z.zip: the reader alone, with every version's data.
+build/LEANCrashHelper X.Y.Z.zip, a mod: the plugin, its settings, and the reader it starts (the program, the licences).
+build/Data for Skyrim <game version>.zip: the kernel's data for that version, installed with it.
+build/LEANCrashHelper Manual X.Y.Z.zip: the reader alone, with every version's data.
 --data writes only build/data/<game version>.data, the reader's data files (plugin/reader/Data.cpp reads them). The Address Library
 Database's function names state no licence, so they stay out of it, also where they were carried into a table.
 """
@@ -12,6 +13,7 @@ import re
 import shutil
 import struct
 import sys
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.join(HERE, "build")
@@ -76,12 +78,15 @@ def main():
                 f.write(f"\n\n{'-' * 40} {name}\n\n".encode() + text)
     print(shutil.make_archive(manual, "zip", manual))
     shutil.move(reader, plugins)
-    for v, name in VERSIONS.items():
-        for old in glob.glob(os.path.join(glob.escape(plugins), "LEANCrashHelper", "*.data")):
-            os.remove(old)
-        shutil.copy(os.path.join(DATA, v + ".data"), os.path.join(plugins, "LEANCrashHelper"))
-        print(shutil.make_archive(f"{mod} for {name}", "zip", mod))
+    for old in glob.glob(os.path.join(glob.escape(plugins), "LEANCrashHelper", "*.data")):
+        os.remove(old)
+    print(shutil.make_archive(mod, "zip", mod))
     shutil.rmtree(mod)
+    for v, name in VERSIONS.items():
+        path = os.path.join(BUILD, f"Data for Skyrim {name}.zip")
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(os.path.join(DATA, v + ".data"), f"SKSE/Plugins/LEANCrashHelper/{v}.data")
+        print(path)
     shutil.rmtree(manual)
 
 

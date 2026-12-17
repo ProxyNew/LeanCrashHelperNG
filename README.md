@@ -17,9 +17,9 @@ how the crash compares with the player's other logs.
 
 ## Use
 
-Two kinds of download:
+The downloads:
 
-- **`LEANCrashHelper X.Y.Z for <game version>.zip`, automatic, one per game version.** A mod, installed beside
+- **`LEANCrashHelper X.Y.Z.zip` and `Data for Skyrim <game version>.zip`, automatic.** A mod, installed beside
   [Crash Logger](https://www.nexusmods.com/skyrimspecialedition/mods/59818). The plugin starts `LEANCrashHelper.exe` with
   the game; it waits for the game to end, and when there is a new crash log it writes the page beside the log and opens
   it in the browser. `OpenPage = no` in `LEANCrashHelper.ini` turns that off.

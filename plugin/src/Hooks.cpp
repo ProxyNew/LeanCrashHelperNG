@@ -1,5 +1,5 @@
-// LEANCrashHelper: when the game crashes, lists the game code on the call stack that another DLL has turned into a
-// jump or call out of the game, and the DLL it leads to, in LEANCrashHelper-hooks.txt beside Crash Logger's log.
+// LeanCrashHelperNG: when the game crashes, lists the game code on the call stack that another DLL has turned into a
+// jump or call out of the game, and the DLL it leads to, in LeanCrashHelperNG-hooks.txt beside Crash Logger's log.
 //
 // It reads no game address or structure, so one build serves every game version (CommonLibSSE-NG for SE, AE and VR). Vanilla game code reaches other modules only
 // through its import table, so a jmp or call whose target lies outside the game, by a relative offset or through a
@@ -16,7 +16,7 @@
 
 namespace
 {
-	constexpr const char* kName = "LEANCrashHelper " PLUGIN_VERSION;
+	constexpr const char* kName = "LeanCrashHelperNG " PLUGIN_VERSION;
 	uintptr_t             g_base, g_end, g_iat, g_iatEnd;  // the game image and its import address table
 	wchar_t               g_out[MAX_PATH];
 	ZydisDecoder          g_dec;

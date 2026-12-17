@@ -1,4 +1,4 @@
-# LEANCrashHelper
+# LeanCrashHelperNG
 
 Reads a Crash Logger log of Skyrim SE 1.5.97, 1.6.640, 1.6.1170, 1.6.1179 (GOG) or 1.7.104, or of Skyrim VR 1.4.15,
 and says what went wrong, where the bad value came from, what it points to and what to do about it, read from the game's code by the EffectMap kernel: for
@@ -19,15 +19,15 @@ how the crash compares with the player's other logs.
 
 The downloads:
 
-- **`LEANCrashHelper X.Y.Z.zip` and `Data for Skyrim <game version>.zip`, automatic.** A mod, installed beside
-  [Crash Logger](https://www.nexusmods.com/skyrimspecialedition/mods/59818). The plugin starts `LEANCrashHelper.exe` with
+- **`LeanCrashHelperNG X.Y.Z.zip` and `Data for Skyrim <game version>.zip`, automatic.** A mod, installed beside
+  [Crash Logger](https://www.nexusmods.com/skyrimspecialedition/mods/59818). The plugin starts `LeanCrashHelperNG.exe` with
   the game; it waits for the game to end, and when there is a new crash log it writes the page beside the log and opens
-  it in the browser. `OpenPage = no` in `LEANCrashHelper.ini` turns that off.
-- **`LEANCrashHelper Manual X.Y.Z.zip`, for an older log or someone else's.** Not a mod: unpack it anywhere, start
-  `LEANCrashHelper.exe` and choose the log (or drop the log on it). The page is written beside the log and opened. The
-  mod's own copy in `SKSE/Plugins/LEANCrashHelper` does the same. This one holds the data of every game version.
+  it in the browser. `OpenPage = no` in `LeanCrashHelperNG.ini` turns that off.
+- **`LeanCrashHelperNG Manual X.Y.Z.zip`, for an older log or someone else's.** Not a mod: unpack it anywhere, start
+  `LeanCrashHelperNG.exe` and choose the log (or drop the log on it). The page is written beside the log and opened. The
+  mod's own copy in `SKSE/Plugins/LeanCrashHelperNG` does the same. This one holds the data of every game version.
 
-LEANCrashHelper writes only into the crash log folder, changes no game file or setting, and sends nothing.
+LeanCrashHelperNG writes only into the crash log folder, changes no game file or setting, and sends nothing.
 
 The page says, in the game's and a modder's terms: what the game expected and what it found, the game system the crash is
 in, each step of where the bad value came from named by the game's own classes and fields ("the list pendingRefs of the
@@ -99,21 +99,22 @@ own rule is a gap in one of these translations: fix the translation, never add t
 
 `plugin/` is an SKSE plugin on CommonLibSSE-NG, one DLL for SE, AE and VR (it reads no game address). At a crash it
 decodes every game function on the call stack (Zydis 4.1.0, MIT, `plugin/extern/zydis`) and writes
-`LEANCrashHelper-hooks.txt` beside Crash Logger's log (a player who gave Crash Logger another folder writes the same one
-in `LEANCrashHelper.ini`): each jmp or call in them that leads out of the game, the module it reaches (through a
+`LeanCrashHelperNG-hooks.txt` beside Crash Logger's log (a player who gave Crash Logger another folder writes the same one
+in `LeanCrashHelperNG.ini`): each jmp or call in them that leads out of the game, the module it reaches (through a
 trampoline if there is one) and its length. Vanilla code leaves the game only through its import table, so each such
 line is another DLL's hook. When the report is for the same fault as the log, the page lists the hooks, and a crash in
-changed game code names the DLL whose hook covers it. The handler only writes the file and lets Crash Logger run as
-before.
+changed game code names the DLL whose hook covers it. The handler only writes its files and lets Crash Logger run as
+before. It cannot tell a crash from a memory error that a mod causes and recovers from, so it writes them then too: the
+thread with the error stands still for up to about 0.4 s, normally once per place in the code.
 
-It also saves `LEANCrashHelper-memory.bin` there, once per crash address: what the registers, the stack and the game globals
+It also saves `LeanCrashHelperNG-memory.bin` there, once per crash address: what the registers, the stack and the game globals
 used on the call stack point to, followed outwards level by level (at most 16 MB), which addresses exist, and the other
 threads' registers and innermost stack. `plugin/reader/Memory.cpp` reads it when its registers equal the log's, and the kernel's terms
 then get real values: each place on the path shows what it held, several possible sources become the one that fits, an
 object is named from its own function table, and the verdict says whether the bad address exists, whether the place
 changed after it was read, and whether another thread held the same object. It shows the memory at the crash, not who
 damaged it earlier. The file can hold text from the game such as folder and character names, and it stays on the
-player's computer: LEANCrashHelper sends nothing, so whoever shares a log decides whether to add it.
+player's computer: LeanCrashHelperNG sends nothing, so whoever shares a log decides whether to add it.
 
 The plugin is set up like [OpenPapyrus](https://github.com/Nightfallstorm/OpenPapyrus): it builds
 [CommonLibSSE-NG](https://github.com/alandtse/CommonLibVR/tree/ng) (the `ng` branch, with its submodules) from source and
@@ -126,7 +127,7 @@ cmake --build --preset relwithdebinfo-windows-msvc
 ```
 
 `cmake --list-presets` shows the others (debug, clang-cl). The build folder then holds the plugin, the reader
-(`plugin/reader/`: `LEANCrashHelper.exe` and, for work on it, `Explain.exe`; PCRE2 and liblzma, no CommonLib) and
+(`plugin/reader/`: `LeanCrashHelperNG.exe` and, for work on it, `Explain.exe`; PCRE2 and liblzma, no CommonLib) and
 `HookTest.exe`. `HookTest.exe` in the
 build folder stands in for the game: it hooks two of its own functions the way plugins do, crashes inside them and
 checks the report names both and where they lead. After adding or removing a source file, run `python ProjectGen.py`

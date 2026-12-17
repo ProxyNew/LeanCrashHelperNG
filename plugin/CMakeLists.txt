@@ -18,7 +18,7 @@ endif ()
 
 # -------------- Project Setup -----------------------
 
-set(NAME "LEANCrashHelper")
+set(NAME "LeanCrashHelperNG")
 set(AUTHOR "ProxyNew")
 set(VERSION 0.10.0)
 
@@ -201,7 +201,7 @@ target_link_options(HookTest PRIVATE /INCREMENTAL:NO)
 
 # ---- The reader ----
 
-# LEANCrashHelper.exe turns a crash log into a page: the plugin starts it with the game, a player starts it for an old log.
+# LeanCrashHelperNG.exe turns a crash log into a page: the plugin starts it with the game, a player starts it for an old log.
 # Explain.exe is the same code for the command line, for work on it
 find_package(PCRE2 CONFIG REQUIRED COMPONENTS 8BIT)
 find_package(LibLZMA REQUIRED)
@@ -225,9 +225,9 @@ target_compile_definitions(reader PUBLIC _UNICODE)
 target_compile_options(reader PUBLIC /utf-8)
 target_link_libraries(reader PUBLIC PCRE2::8BIT LibLZMA::LibLZMA)
 
-add_executable(LEANCrashHelperReader WIN32 reader/main.cpp)
-set_target_properties(LEANCrashHelperReader PROPERTIES OUTPUT_NAME LEANCrashHelper PDB_NAME LEANCrashHelperReader)
-target_link_libraries(LEANCrashHelperReader PRIVATE reader comdlg32 ole32 shell32)
+add_executable(LeanCrashHelperNGReader WIN32 reader/main.cpp)
+set_target_properties(LeanCrashHelperNGReader PROPERTIES OUTPUT_NAME LeanCrashHelperNG PDB_NAME LeanCrashHelperNGReader)
+target_link_libraries(LeanCrashHelperNGReader PRIVATE reader comdlg32 ole32 shell32)
 
 add_executable(Explain reader/Cli.cpp)
 target_link_libraries(Explain PRIVATE reader)

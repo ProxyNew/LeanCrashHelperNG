@@ -1,4 +1,4 @@
-// LEANCrashHelper's SKSE entry: sets up the scan (Hooks.cpp) and adds its crash handler once every plugin has loaded
+// LeanCrashHelperNG's SKSE entry: sets up the scan (Hooks.cpp) and adds its crash handler once every plugin has loaded
 #include "Snapshot.h"
 #include "Version.h"
 
@@ -10,10 +10,10 @@ void MessageHandler(SKSE::MessagingInterface::Message* a_message)
 	}
 }
 
-// What LEANCrashHelper.ini sets for a key, or nothing. Read here because GetPrivateProfileString does not know UTF-8.
+// What LeanCrashHelperNG.ini sets for a key, or nothing. Read here because GetPrivateProfileString does not know UTF-8.
 std::wstring Setting(std::string_view key)
 {
-	std::ifstream              in("Data/SKSE/Plugins/LEANCrashHelper.ini");
+	std::ifstream              in("Data/SKSE/Plugins/LeanCrashHelperNG.ini");
 	for (std::string line; std::getline(in, line);) {
 		const size_t equals = line.find('='), from = line.find_first_not_of(" \t\r", equals + 1), last = line.find_last_not_of(" \t\r");
 		if (line.starts_with(key) && equals != line.npos && from != line.npos) {
@@ -30,7 +30,7 @@ std::wstring Setting(std::string_view key)
 void StartReader(const std::filesystem::path& a_logs)
 {
 	std::error_code error;
-	const auto      reader = std::filesystem::absolute("Data/SKSE/Plugins/LEANCrashHelper/LEANCrashHelper.exe", error);
+	const auto      reader = std::filesystem::absolute("Data/SKSE/Plugins/LeanCrashHelperNG/LeanCrashHelperNG.exe", error);
 	if (!std::filesystem::exists(reader, error)) {
 		return;
 	}
@@ -64,10 +64,10 @@ SKSEPluginInfo(
 		dir = set;
 	}
 	if (!dir) {
-		return false;
+		return true;  // nowhere to write: do nothing, rather than have SKSE report a failed plugin
 	}
-	hooks::Setup((*dir / L"LEANCrashHelper-hooks.txt").c_str());
-	snapshot::Setup((*dir / L"LEANCrashHelper-memory.bin").c_str());
+	hooks::Setup((*dir / L"LeanCrashHelperNG-hooks.txt").c_str());
+	snapshot::Setup((*dir / L"LeanCrashHelperNG-memory.bin").c_str());
 	if (Setting("OpenPage") != L"no") {
 		StartReader(*dir);
 	}

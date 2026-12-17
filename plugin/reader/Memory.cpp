@@ -1,4 +1,4 @@
-// The memory the plugin saved at the crash (src/Snapshot.cpp, LEANCrashHelper-memory.bin beside the log).
+// The memory the plugin saved at the crash (src/Snapshot.cpp, LeanCrashHelperNG-memory.bin beside the log).
 //
 // It gives the kernel's terms real values: the kernel says which places the failing value went through, this says what each
 // of them held. It also picks the source that fits where the kernel prints several, finds the entry behind "+?", names an
@@ -30,7 +30,7 @@ static std::map<string, u64> registers(const string& a_data, size_t a_at)
 Memory::Memory(const string& a_data)
 {
 	if (!a_data.starts_with(std::string_view("CXSNAP1\0", 8))) {
-		throw std::runtime_error("not a LEANCrashHelper memory snapshot");
+		throw std::runtime_error("not a LeanCrashHelperNG memory snapshot");
 	}
 	for (size_t at = 8; at + 16 <= a_data.size();) {
 		const auto tag = a_data.substr(at, 4);

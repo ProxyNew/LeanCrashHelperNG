@@ -1,6 +1,7 @@
 // Stands in for the game: sets up the scan (Hooks.cpp) on this exe, hooks two of its own functions the way plugins
 // do, crashes inside them and checks the report names both hooks and where they lead.
 #include <cstdint>
+#include <malloc.h>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -81,20 +82,20 @@ int main()
 	GetModuleFileNameA(nullptr, dir, MAX_PATH);
 	*(strrchr(dir, '\\') + 1) = 0;
 	char out[MAX_PATH];
-	snprintf(out, sizeof out, "%sLEANCrashHelper-hooks.txt", dir);
+	snprintf(out, sizeof out, "%sLeanCrashHelperNG-hooks.txt", dir);
 	DeleteFileA(out);
 	g_into = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetVersion"));
 	wchar_t wout[MAX_PATH];
 	MultiByteToWideChar(CP_ACP, 0, out, -1, wout, MAX_PATH);
 	hooks::Setup(wout);
 	wchar_t wmemory[MAX_PATH];
-	swprintf_s(wmemory, L"%.*sLEANCrashHelper-memory.bin", static_cast<int>(wcsrchr(wout, L'\\') + 1 - wout), wout);
+	swprintf_s(wmemory, L"%.*sLeanCrashHelperNG-memory.bin", static_cast<int>(wcsrchr(wout, L'\\') + 1 - wout), wout);
 	DeleteFileW(wmemory);
 	snapshot::Setup(wmemory);
-	char* text2 = static_cast<char*>(malloc(4096));
+	char* text2 = static_cast<char*>(_aligned_malloc(4096, 256));  // in one block of the snapshot: blocks next to each other in memory need not be in the file
 	for (size_t i = 0; i < sizeof kMark; ++i) text2[i] = kMark[i] ^ 0x55;  // kept apart from the constant in this exe
 	char** object = static_cast<char**>(calloc(64, sizeof(char*)));
-	object[40] = text2, g_chain = object, text2 = nullptr, object = nullptr;
+	object[20] = text2, g_chain = object, text2 = nullptr, object = nullptr;
 	CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(INFINITE); return 0; }, nullptr, 0, nullptr));
 	Sleep(50);
 	AddVectoredExceptionHandler(1, &hooks::OnException);

@@ -280,7 +280,7 @@ static Strs explain(Crash& a_crash, const File& a_page, const File& a_data)
 	}
 	Index index(a_data, a_crash.version);
 	if (index.names.empty()) {
-		return from_log(a_crash, a_page, "the data file for Skyrim " + a_crash.name() + " is not installed" + (index.versions.empty() ? "" : " (found: " + join(index.versions, ", ") + ")") + ". If the mod page has one for that version, install it beside LEANCrashHelper.exe.");
+		return from_log(a_crash, a_page, "the data file for Skyrim " + a_crash.name() + " is not installed" + (index.versions.empty() ? "" : " (found: " + join(index.versions, ", ") + ")") + ". If the mod page has one for that version, install it beside LeanCrashHelperNG.exe.");
 	}
 	const auto first = std::find_if(a_crash.frames.begin(), a_crash.frames.end(), [&](auto& f) { return f.probable && f.module == a_crash.game; });
 	if (first == a_crash.frames.end() || !a_crash.base) {
@@ -393,7 +393,7 @@ static Strs explain(Crash& a_crash, const File& a_page, const File& a_data)
 static std::vector<Hook> hooks_beside(const File& a_log, const Crash& a_crash)
 {
 	std::vector<Hook> out;
-	const auto        path = a_log.parent_path() / "LEANCrashHelper-hooks.txt";
+	const auto        path = a_log.parent_path() / "LeanCrashHelperNG-hooks.txt";
 	const auto        text = std::filesystem::exists(path) ? log_text(path) : "";
 	const auto        m = re(R"((?m)^exception \w+ at (.+)\+([0-9A-F]+)$)").search(text);
 	if (m && a_crash.module == m[1] && a_crash.offset == hex(m[2])) {
@@ -408,7 +408,7 @@ static std::vector<Hook> hooks_beside(const File& a_log, const Crash& a_crash)
 static std::shared_ptr<Memory> memory_beside(const File& a_log, const Crash& a_crash)
 {
 	try {
-		const auto found = std::make_shared<Memory>(read_file(a_log.parent_path() / "LEANCrashHelper-memory.bin"));
+		const auto found = std::make_shared<Memory>(read_file(a_log.parent_path() / "LeanCrashHelperNG-memory.bin"));
 		return found->fits(a_crash) ? found : nullptr;
 	} catch (const std::exception&) {
 		return nullptr;

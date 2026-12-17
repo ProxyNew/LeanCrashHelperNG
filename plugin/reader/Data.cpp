@@ -7,7 +7,7 @@
 
 #include <fstream>
 
-[[noreturn]] static void damaged() { throw std::runtime_error("LEANCrashHelper's data file is damaged; install LEANCrashHelper again"); }
+[[noreturn]] static void damaged() { throw std::runtime_error("LeanCrashHelperNG's data file is damaged; install LeanCrashHelperNG again"); }
 
 static string unpack(const string& a_data)
 {

@@ -56,7 +56,7 @@ static string as_text(u64 v)  // the characters a value is made of, when it is t
 static Kind kind(u64 v, const Crash& a_crash)
 {
 	if (v == 0) {
-		return { "null", "nothing there (null)", "That object does not exist: it was never loaded, never set up, or already removed" };
+		return { "null", "nothing there (null)", "Most often that means the object does not exist: it was never loaded, never set up, or already removed" };
 	}
 	if (v < 0x10000) {
 		return { "small", format("the small number {}", v), "The memory there holds other data than the code expects, or the object around it does not exist" };
@@ -68,24 +68,24 @@ static Kind kind(u64 v, const Crash& a_crash)
 	const auto between = [](float f, double a_to) { return 1e-4 < std::abs(static_cast<double>(f)) && std::abs(static_cast<double>(f)) < a_to; };
 	const auto low = as_float(lo), high = as_float(hi);
 	if (!hi && (lo & 0xFFFF) == 0 && between(low, 1e7)) {
-		return { "float", format("the number {:g} with a decimal point", low), "The code took a plain number for an object, so it is probably looking at the wrong kind of object" };
+		return { "float", format("what looks like a number with a decimal point ({:g})", low), "The code probably took a plain number for an object, or is looking at the wrong kind of object" };
 	}
 	const bool canonical = v < 0x0000800000000000 || v >= 0xFFFF800000000000;
 	if (a_crash.in_image(v)) {
-		return { "image", "a fixed part of the game's own program, which is read-only", "The code was handed a built-in object where it needs one it can change" };
+		return { "image", "a fixed part of the game's own program, which is read-only", "The code was probably handed a built-in object where it needs one it can change" };
 	}
 	for (const auto& raw : a_crash.reg_values() + a_crash.stack_values()) {  // the log names the DLL an address lies in
 		if (const auto in = raw->v == v ? re(R"(-> (\S.*?\.(?i:dll|exe))\+)").search(raw->rest) : Match(); in) {
-			return { "image", "a fixed part of " + in[1] + ", not an object", "The object was probably damaged or already deleted, or the code read the wrong place" };
+			return { "image", "a fixed part of " + in[1] + ", not an object", "Possibly the object was damaged or already deleted, or the code read the wrong place" };
 		}
 	}
 	const auto fill = [](uint32_t x) { return x == 0xDDDDDDDD || x == 0xFEEEFEEE || x == 0xCDCDCDCD || x == 0xBAADF00D || x == 0xDEADBEEF; };
 	if (fill(hi) || fill(lo)) {
-		return { "freed", "a fill pattern that marks freed or never-set memory", "The object was already deleted, or never set up" };
+		return { "freed", "a fill pattern that marks freed or never-set memory", "Most likely the object was already deleted, or never set up" };
 	}
 	if (!canonical && (low == 0 || between(low, 1e6)) && (high == 0 || between(high, 1e6))) {
-		return { "float", format("two numbers with a decimal point ({:g} and {:g})", low, high),
-			"The code took plain numbers for an object: that memory was reused, or it is looking at the wrong kind of object" };
+		return { "float", format("what looks like two numbers with a decimal point ({:g} and {:g})", low, high),
+			"The code probably took plain numbers for an object: that memory was reused, or it is looking at the wrong kind of object" };
 	}
 	if (v < 1ull << 47 && a_crash.memory) {
 		const auto state = a_crash.memory->state(v);
@@ -346,6 +346,9 @@ static Strs file_steps(const string& a_name)
 	if (re(R"((?i)\.(ini|json|toml|txt)$)").search(a_name)) {
 		return { "Open " + name + " and look for a typing mistake or a plugin, name or form ID that no longer exists; or move the file away to test." };
 	}
+	if (lower(a_name).ends_with(".hkx")) {  // behaviour files are mostly made by these tools, not supplied by a mod
+		return { "Run your animation tool again (Pandora, Nemesis or FNIS), as after every change to animation mods. If it still crashes, find which mod supplies " + name + "." };
+	}
 	return { "Find which mod supplies " + name + " (Mod Organizer 2: the Data tab, search for " + e(a_name.substr(a_name.find_last_of("\\/") + 1)) +
 			 "). Reinstall that mod, or hide its copy of the file so another one is used." };
 }
@@ -524,13 +527,13 @@ static std::vector<Suspect> suspects(const Crash& a_crash, const Trace& a_trace)
 	}
 	for (const auto& h : a_crash.hooks) {
 		if (h.module == module && h.offset <= a_crash.offset && a_crash.offset < h.offset + h.size) {
-			add("direct", "dll", h.into, "changed the game code that crashed (recorded by the LEANCrashHelper plugin)", dll_steps(a_crash, h.into));
+			add("direct", "dll", h.into, "changed the game code that crashed (recorded by the LeanCrashHelperNG plugin)", dll_steps(a_crash, h.into));
 		}
 	}
 	const auto slot = (!a_crash.module || probable.size() == 1) && a_crash.stack.contains(0) ? re(R"(-> (\S.*?\.dll)\+)").search(a_crash.stack.at(0)->rest)[1] : "";
 	if (is_mod(slot, a_crash)) {  // a call to a bad address: the caller's return address is on top of the stack
 		add(a_crash.module ? "near" : "direct", "dll", slot,
-			a_crash.module ? "has its address on top of the stack, so it probably called the code that crashed" : "made the call that crashed", dll_steps(a_crash, slot));
+			a_crash.module ? "has its address on top of the stack, so it may have called the code that crashed" : "most likely made the call that crashed: its address is on top of the stack", dll_steps(a_crash, slot));
 	}
 	if (out.empty() && probable.size() < 2) {  // the log lost the call stack: the first mod's address near the top of the stack
 		for (auto at = a_crash.stack.begin(); at != a_crash.stack.end() && at->first < 0x100; ++at) {
@@ -551,14 +554,14 @@ static std::vector<Suspect> suspects(const Crash& a_crash, const Trace& a_trace)
 		const bool own_thread = std::none_of(probable.begin() + k, probable.end(), [&](auto& f) { return f.module == a_crash.game; });  // nothing of the game called it
 		if (gave || k <= reach || own_thread) {
 			add(gave ? "direct" : "near", "dll", dll,
-				(gave ? "gave the game the value that failed, or passed it on" : in_mod(a_crash) ? (!k || probable[k - 1].module == module ? "called <b>" : "called the game's code that called <b>") + e(module) + "</b>, which crashed" : "called the code that crashed") +
+				(gave ? "gave the game the value that failed, or passed it on" : in_mod(a_crash) ? (!k || probable[k - 1].module == module ? "called <b>" : "called the game's code that called <b>") + e(module) + "</b>, which crashed" : k == 1 ? "called the code that crashed" : "called the code that led to the crash") +
 					source(a_crash, probable[k].index),
 				dll_steps(a_crash, dll));
 		}
 	}
 	if (re("(?i)^(openvr_api|vrclient)").match(a_crash.thrower.value_or(module))) {
 		add("direct", "driver", a_crash.thrower.value_or(module), "connects the game to the headset, and was running when it crashed",
-			{ "Check that the headset is connected and its program runs, and update SteamVR; if you replaced <b>openvr_api.dll</b> (OpenComposite does), update that or put the original back." });
+			{ "Check that the headset is connected and its program runs, and update what runs VR for you (SteamVR or the headset's own program); if you replaced <b>openvr_api.dll</b> (OpenComposite does), update that or put the original back." });
 	} else if (is_driver(module)) {
 		add("direct", "driver", module, "is the graphics driver, and was running when it crashed",
 			{ "Update or cleanly reinstall the graphics driver, and turn off overlays, ReShade, upscalers and frame generation to test." });
@@ -570,7 +573,7 @@ static std::vector<Suspect> suspects(const Crash& a_crash, const Trace& a_trace)
 	const auto running = [&](const char* a_pattern) { return re(a_pattern).search(join(functions, "\n")); };
 	if (const auto s = running("NativeFunctionBase::Call") ? script(a_crash) : optional<Script>()) {
 		add("direct", "script", s->file,
-			"is the Papyrus script that was calling the game" + (s->native.empty() ? "" : "'s " + s->native + " function") + (s->plugin.empty() ? "" : "; it belongs to <b>" + e(s->plugin) + "</b>"),
+			"is, by the script trace in the log, the Papyrus script that was calling the game" + (s->native.empty() ? "" : "'s " + s->native + " function") + (s->plugin.empty() ? "" : "; it belongs to <b>" + e(s->plugin) + "</b>"),
 			{ "Update the mod that has <b>" + e(s->plugin.empty() ? s->file : s->plugin) + "</b>. If it still crashes, report it to its author with this log" +
 				(s->plugin.empty() ? "." : " and the script name " + e(s->file) + ".") });
 	}
@@ -608,7 +611,7 @@ static std::vector<Suspect> suspects(const Crash& a_crash, const Trace& a_trace)
 	auto names = files(near_values);
 	std::erase_if(names, is_save);
 	for (size_t i = 0; i < std::min<size_t>(2, names.size()); i++) {
-		add("near", "file", names[i], "is a file whose name the functions that crashed, or the ones that called them, had in memory", file_steps(names[i]));
+		add("near", "file", names[i], "is a file named in the registers or on the stack close to the crash", file_steps(names[i]));
 	}
 	std::vector<std::pair<Record, bool>> held;  // and whether a register held it
 	for (size_t i = 0; i < near_values.size(); i++) {
@@ -622,7 +625,7 @@ static std::vector<Suspect> suspects(const Crash& a_crash, const Trace& a_trace)
 		if (std::count_if(out.begin(), out.end(), [](auto& s) { return s.sort == "record"; }) < 2) {
 			const bool working = in_register || r.broken;
 			add("near", "record", r.id.empty() ? r.mesh : r.id,
-				(working ? "is what the code that crashed was working on: " : "was in use by the functions that crashed or the ones that called them: ") + describe(r) + (r.broken ? "; " + NO_BASE : ""),
+				(working ? "was in a register or close by when it crashed: " : "was on the stack close to the crash: ") + describe(r) + (r.broken ? "; " + NO_BASE : ""),
 				working || !known ? record_steps(r) : Strs());  // one only on the stack says little beside a suspect that is part of the crash
 		}
 	}
@@ -637,7 +640,7 @@ static std::vector<Suspect> suspects(const Crash& a_crash, const Trace& a_trace)
 		const size_t own = first([&](auto& f) { return f.module != a_crash.game; });  // among the game's own calls
 		for (const auto& raw : own ? own_stack(a_crash, own - 1) : Raws()) {
 			if (const auto r = record(raw); r && r->deleted) {
-				add("far", "record", !r->name.empty() ? r->name : !r->id.empty() ? r->id : r->mesh, "was still in use by the calls that crashed: " + describe(*r), {});
+				add("far", "record", !r->name.empty() ? r->name : !r->id.empty() ? r->id : r->mesh, "was on the stack of the calls that crashed: " + describe(*r), {});
 				break;
 			}
 		}
@@ -722,7 +725,7 @@ static string mistaken(const Item& a_item, const Names& a_names)
 		return cls == "PlayerCharacter" ? " Here that means the game had not loaded its own records yet, or could not." : " Here that means " + NO_BASE + ".";
 	}
 	if (!f->pointer() && array_elem(f->type).empty() && a_names.parts(cls).empty() && a_item.raw->v) {
-		return " In " + a(named(cls)) + " that place holds " + e(f->type) + ", not an object, so the code is treating it as a type it is not.";
+		return " In " + a(named(cls)) + " that place holds " + e(f->type) + ", not an object, so the code is probably treating it as a type it is not.";
 	}
 	return "";
 }
@@ -734,9 +737,9 @@ static string stopped(const string& a_exception)
 		{ "EXCEPTION_STACK_OVERFLOW", "ran out of stack: some code kept calling itself without end" },
 		{ "EXCEPTION_INT_DIVIDE_BY_ZERO", "divided a number by zero" },
 		{ "EXCEPTION_IN_PAGE_ERROR", "could not read part of a file that was in use from the disk (a failing drive or a lost connection)" },
-		{ "EXCEPTION_ILLEGAL_INSTRUCTION", "reached bytes that are not an instruction" },
+		{ "EXCEPTION_ILLEGAL_INSTRUCTION", "reached something the processor refused to run as an instruction" },
 		{ "EXCEPTION_PRIV_INSTRUCTION", "reached an instruction no program may run" },
-		{ "EXCEPTION_BREAKPOINT", "stopped itself on purpose: a check in the code failed" },
+		{ "EXCEPTION_BREAKPOINT", "stopped at a breakpoint, which programs have built in to stop when a check fails" },
 	};
 	const auto found = known.find(a_exception);
 	return found == known.end() ? "" : found->second;
@@ -758,13 +761,13 @@ static string fault(const Crash& a_crash, const Trace& a_trace)
 		       (said.empty() ? "" : " An error text in memory at the crash: <q>" + e(first_chars(said, 200)) + "</q>.");
 	}
 	if (a_crash.patched) {
-		return "The game ran code that is not the game's own: the instructions at the crash differ from the game's file. A mod's DLL changed them, and a DLL made for another game version changes the wrong place.";
+		return "The game ran code that is not the game's own: the instructions at the crash differ from the game's file. Most likely a mod's DLL changed them; a DLL made for another game version changes the wrong place.";
 	}
 	if (a_crash.exception == "EXCEPTION_SINGLE_STEP") {
-		return "The game stopped on a debug trap (a hardware breakpoint), not on an error: a debugger, a cheat tool or a mod that hooks the game that way set it, and nothing handled it.";
+		return "The game stopped on a debug trap (a hardware breakpoint), not on an error: a debugger, a cheat tool or a mod that hooks the game that way usually sets one, and nothing handled it.";
 	}
 	if (!a_crash.module && a_crash.access && a_crash.access->first != "execute" && a_crash.offset < 1ull << 47 && tried != a_crash.offset) {
-		return "The game was running code that belongs to none of its files or DLLs, which a mod or tool made while the game ran (a hook, for example), and that code tried to " +
+		return "The game was running code that belongs to none of its files or DLLs, most likely made by a mod or tool while the game ran (a hook, for example), and that code tried to " +
 		       e(a_crash.access->first) + " memory that is not there.";
 	}
 	if (a_crash.module && !a_crash.in_data && a_crash.insn.starts_with("int3")) {
@@ -774,14 +777,14 @@ static string fault(const Crash& a_crash, const Trace& a_trace)
 		const auto what = !a_crash.module ? kind(a_crash.offset, a_crash).what : "its own data, not code";
 		const auto by = a_trace.function(0);
 		return "The game tried to run code where there is none" + (by.empty() ? "" : ", called from " + by) + ": a function pointer led to " + e(what) +
-		       ". An object's function table was damaged, or the object is gone.";
+		       ". Most often an object's function table was damaged, or the object is gone.";
 	}
 	if (is_allocator(*a_crash.module)) {
-		return "The crash is in the memory allocator " + place + ", which is rarely at fault itself: it was given a bad pointer, or its records were damaged earlier by code that wrote past the end of its memory.";
+		return "The crash is in the memory allocator " + place + ", which is rarely at fault itself: most likely it was given a bad pointer, or its records were damaged earlier by code that wrote past the end of its memory.";
 	}
 	if (a_crash.exception == "EXCEPTION_ILLEGAL_INSTRUCTION" && re(R"([xyz]mm\d|^(popcnt|crc32|[tl]zcnt|bzhi|pext|pdep|andn|mulx|s[ah][lr]x)\b)").search(a_crash.insn)) {
-		return Place_ + " used an instruction this computer's processor does not have (" + e(split(a_crash.insn, " ")[0]) +
-		       "). It was built for newer processors: look for a version for older ones, often named after what it needs (SSE, AVX, AVX2, AVX512).";
+		return Place_ + " used an instruction this computer's processor refused (" + e(split(a_crash.insn, " ")[0]) +
+		       "). Most likely it was built for newer processors: look for a version for older ones, often named after what it needs (SSE, AVX, AVX2, AVX512).";
 	}
 	auto [it, role, value] = operand(a_crash, a_trace);
 	const auto stop = stopped(*a_crash.exception);
@@ -813,7 +816,7 @@ static string fault(const Crash& a_crash, const Trace& a_trace)
 		if (const auto there = whole(it ? it->raw : base == ops.end() ? nullptr : a_crash.reg(base->first)); !there.empty()) {  // the object itself is where the list of functions belongs
 			const auto text = it ? item_text(*it) : "";
 			return Place_ + " tried to call a function of " + e(a(named(there))) + (text.empty() ? "" : " from " + e(text)) +
-			       ", but that object holds none at the place it looked. The code was probably given an object of another kind than it expects.";
+			       ", but found no usable one at the place it looked. The code was probably given an object of another kind than it expects.";
 		} else if (impossible) {
 			what = "one that holds no valid function address";
 			means = "Possibly the object was already deleted, or it is an object of another kind; the log cannot tell which";
@@ -903,13 +906,13 @@ Told tell(const Crash& a_crash, const Trace& a_trace)
 	steps.resize(std::min<size_t>(6, steps.size()));
 	if (a_crash.patched && std::none_of(out.who.begin(), out.who.end(), [](auto& s) { return s.strength == "direct"; })) {
 		steps.insert(steps.begin(), "Check that every SKSE plugin is the build for Skyrim " + a_crash.name() +
-										", starting with any you added or updated last. Installing the LEANCrashHelper plugin names the DLL at the next crash.");
+										", starting with any you added or updated last. Installing the LeanCrashHelperNG plugin names the DLL at the next crash.");
 	}
 	Strs functions;
 	for (size_t n = 0; n < a_trace.frames.size(); n++) {
 		functions.push_back(a_trace.function(n));
 	}
-	auto area = game_system(functions);
+	auto area = in_mod(a_crash) ? string() : game_system(functions);  // a mod's own code has its own business there
 	if (steps.empty() && re(R"(Total: 0\b)").search(section(a_crash.text, "PLUGINS"))) {
 		steps.push_back("The game had no plugin file loaded when it crashed, not even Skyrim.esm. If it crashes this way at every start, check in your mod manager that the load order is "
 						"there and no plugin misses a master, then turn off the mods with SKSE DLLs you added last.");
@@ -933,7 +936,7 @@ Told tell(const Crash& a_crash, const Trace& a_trace)
 		rest.insert(rest.end(), s.steps.begin(), s.steps.end());
 	}
 	if (!dlls.empty()) {
-		steps.push_back("These mods' DLLs were active when it crashed: " + join(dlls, ", ") + ". Check that each is up to date, then turn them off one at a time to test.");
+		steps.push_back("These mods' DLLs were on the call stack when it crashed: " + join(dlls, ", ") + ". Check that each is up to date, then turn them off one at a time to test.");
 	}
 	steps.insert(steps.end(), rest.begin(), rest.end());
 	steps.push_back("If you added, updated or removed a mod shortly before this, undo that first.");
@@ -964,7 +967,7 @@ string brief(const Told& a_told)
 			}
 			named_one = true;
 		}
-		s += named_one ? "" : " The log does not tie it to one mod.";
+		s += named_one ? "" : " We found nothing in the log that ties it to one mod.";
 	}
 	s += " <b>What to do:</b>";
 	for (size_t i = 0; i < a_told.steps.size(); i++) {

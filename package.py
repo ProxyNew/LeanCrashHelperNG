@@ -1,8 +1,8 @@
 """Build the player's downloads: python -I package.py <the plugin's build folder>
 
-build/LEANCrashHelper X.Y.Z.zip, a mod: the plugin, its settings, and the reader it starts (the program, the licences).
+build/LeanCrashHelperNG X.Y.Z.zip, a mod: the plugin, its settings, and the reader it starts (the program, the licences).
 build/Data for Skyrim <game version>.zip: the kernel's data for that version, installed with it.
-build/LEANCrashHelper Manual X.Y.Z.zip: the reader alone, with every version's data.
+build/LeanCrashHelperNG Manual X.Y.Z.zip: the reader alone, with every version's data.
 --data writes only build/data/<game version>.data, the reader's data files (plugin/reader/Data.cpp reads them). The Address Library
 Database's function names state no licence, so they stay out of it, also where they were carried into a table.
 """
@@ -56,16 +56,16 @@ def main():
         return
     made = sys.argv[1]
     version = re.search(r"^set\(VERSION (\S+)\)", read("plugin", "CMakeLists.txt").decode(), re.M)[1]
-    mod, manual = os.path.join(BUILD, f"LEANCrashHelper {version}"), os.path.join(BUILD, f"LEANCrashHelper Manual {version}")
+    mod, manual = os.path.join(BUILD, f"LeanCrashHelperNG {version}"), os.path.join(BUILD, f"LeanCrashHelperNG Manual {version}")
     for folder in (mod, manual):
         shutil.rmtree(folder, ignore_errors=True)
     plugins = os.path.join(mod, "SKSE", "Plugins")
     os.makedirs(plugins)
-    shutil.copy(os.path.join(made, "LEANCrashHelper.dll"), plugins)
-    shutil.copy(os.path.join(HERE, "plugin", "LEANCrashHelper.ini"), plugins)
-    reader = os.path.join(manual, "LEANCrashHelper")
+    shutil.copy(os.path.join(made, "LeanCrashHelperNG.dll"), plugins)
+    shutil.copy(os.path.join(HERE, "plugin", "LeanCrashHelperNG.ini"), plugins)
+    reader = os.path.join(manual, "LeanCrashHelperNG")
     os.makedirs(reader)
-    shutil.copy(os.path.join(made, "LEANCrashHelper.exe"), reader)
+    shutil.copy(os.path.join(made, "LeanCrashHelperNG.exe"), reader)
     shutil.copytree(DATA, reader, dirs_exist_ok=True)
     with open(os.path.join(reader, "LICENSE.txt"), "wb") as f:  # ours, then those of the libraries built in
         f.write(read("LICENSE"))
@@ -78,14 +78,14 @@ def main():
                 f.write(f"\n\n{'-' * 40} {name}\n\n".encode() + text)
     print(shutil.make_archive(manual, "zip", manual))
     shutil.move(reader, plugins)
-    for old in glob.glob(os.path.join(glob.escape(plugins), "LEANCrashHelper", "*.data")):
+    for old in glob.glob(os.path.join(glob.escape(plugins), "LeanCrashHelperNG", "*.data")):
         os.remove(old)
     print(shutil.make_archive(mod, "zip", mod))
     shutil.rmtree(mod)
     for v, name in VERSIONS.items():
         path = os.path.join(BUILD, f"Data for Skyrim {name}.zip")
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-            z.write(os.path.join(DATA, v + ".data"), f"SKSE/Plugins/LEANCrashHelper/{v}.data")
+            z.write(os.path.join(DATA, v + ".data"), f"SKSE/Plugins/LeanCrashHelperNG/{v}.data")
         print(path)
     shutil.rmtree(manual)
 

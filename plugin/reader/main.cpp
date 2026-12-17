@@ -1,4 +1,4 @@
-// LEANCrashHelper.exe. With --watch <process id> <folder of the logs> the plugin started it with the game: it waits for the
+// LeanCrashHelperNG.exe. With --watch <process id> <folder of the logs> the plugin started it with the game: it waits for the
 // game to end and opens the page when there is a new crash log. Without, the player started it and picks the log in a file
 // window, or dropped the log on it.
 #include "Reader.h"
@@ -123,7 +123,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 	const auto said = log.empty() ? "" : explain(log);
 	if (!said.empty()) {
 		const auto text = said + "\n\n" + utf8(log);
-		MessageBoxW(nullptr, File(std::u8string(text.begin(), text.end())).c_str(), L"LEANCrashHelper", MB_ICONWARNING);
+		MessageBoxW(nullptr, File(std::u8string(text.begin(), text.end())).c_str(), L"LeanCrashHelperNG", MB_ICONWARNING);
 	}
 	return 0;
 }

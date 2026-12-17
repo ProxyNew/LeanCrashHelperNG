@@ -334,7 +334,7 @@ static string trace_html(const Crash& a_crash, const Trace& a_trace)
 		}
 	}
 	for (const auto& h : a_crash.hooks) {
-		out += format("<p>At the crash, <b>{}</b> had changed the game's code at {}+{:X} on the call stack into a {}-byte {} into itself (recorded by the LEANCrashHelper plugin).</p>\n",
+		out += format("<p>At the crash, <b>{}</b> had changed the game's code at {}+{:X} on the call stack into a {}-byte {} into itself (recorded by the LeanCrashHelperNG plugin).</p>\n",
 			e(h.into), e(h.module), h.offset, h.size, e(h.kind));
 	}
 	out += "<p>SKSE plugins and other DLLs on the call stack: " + (dlls.empty() ? "none" : bold_list(dlls, ", ")) + ".</p>\n";
@@ -370,7 +370,7 @@ string write_page(const File& a_page, const Crash& a_crash, const Trace& a_trace
 	if (!a_page.empty()) {
 		write_file(a_page, "<!doctype html><meta charset=utf-8><title>Skyrim crash explained</title><style>" + CSS + "</style>\n<h1>Skyrim crash explained</h1>\n<p class=muted>" +
 							   e(*a_crash.exception) + " in Skyrim " + e(a_crash.name()) +
-							   ". Built from a Crash Logger SSE log by LEANCrashHelper.</p>\n" + verdict_html(told, direct(a_crash, a_trace)) +
+							   ". Built from a Crash Logger SSE log by LeanCrashHelperNG.</p>\n" + verdict_html(told, direct(a_crash, a_trace)) +
 							   (a_trace.frames.empty() ? "" : trace_html(a_crash, a_trace)));
 	}
 	return untag(brief(told));

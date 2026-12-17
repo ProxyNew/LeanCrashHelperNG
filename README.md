@@ -12,59 +12,54 @@ OStim.dll gave the game the value that failed, or passed it on, in GameAPI::Game
 What to do: 1. Check that OStim.dll (the log shows version 7.5.1) is its newest build and the one made for Skyrim 1.6.1170. [...]
 ```
 
-The console prints the fault and the verdict; the HTML page holds the full path and every suspect.
-
-Version 0.9.0.
+The page opens by itself after a crash. It holds this verdict, the kernel's direct answer, the full path, every suspect and
+how the crash compares with the player's other logs.
 
 ## Use
 
 A player has two downloads:
 
-- **`LEANCrashHelper X.Y.Z.zip`, automatic.** A mod, installed beside Crash Logger. The plugin starts a hidden reader with
+- **`LEANCrashHelper X.Y.Z.zip`, automatic.** A mod, installed beside
+  [Crash Logger](https://www.nexusmods.com/skyrimspecialedition/mods/59818). The plugin starts `LEANCrashHelper.exe` with
   the game; it waits for the game to end, and when there is a new crash log it writes the page beside the log and opens
   it in the browser. `OpenPage = no` in `LEANCrashHelper.ini` turns that off.
 - **`LEANCrashHelper Manual X.Y.Z.zip`, for an older log or someone else's.** Not a mod: unpack it anywhere, start
-  `LEANCrashHelper.bat` and choose the log (or drop the log on it). The page is written beside the log and opened.
+  `LEANCrashHelper.exe` and choose the log (or drop the log on it). The page is written beside the log and opened. The
+  mod's own copy in `SKSE/Plugins/LEANCrashHelper` does the same.
 
-`python -I package.py <folder> <plugin zip>` builds both from the folder of Python's unpacked embeddable zip
-(python.org), the plugin's zip (below) and the indexes in `cache/`.
+LEANCrashHelper writes only into the crash log folder, changes no game file or setting, and sends nothing.
 
-From this repository:
-
-```
-python -I leancrashhelper.py <crash log> [--html <page.html> [--data <Skyrim>\Data]]
-```
-
-`--html` also writes the explanation for a person as one page, in the game's and a modder's terms: a one-line verdict
-(what the game expected and what it found), the game system the crash is in, each step of where the bad value came
-from named by the game's own classes and fields ("the list pendingRefs of the NavMeshObstacleManager: a list of placed
-objects"), the log's values described ("two decimal numbers, not an address"), the SKSE plugins on the call stack, the
-records and plugin files Crash Logger found nearby, which plugin's version of each record on the crash path the game
-used (the last in Crash Logger's "Modified by" chain), and how sure the steps are.
-
-`--data` reads the player's Data folder (read only): for each mesh on the crash path, whether a loose file or which
-archive supplies it.
+The page says, in the game's and a modder's terms: what the game expected and what it found, the game system the crash is
+in, each step of where the bad value came from named by the game's own classes and fields ("the list pendingRefs of the
+NavMeshObstacleManager: a list of placed objects"), the log's values described ("two decimal numbers, not an address"), the
+SKSE plugins on the call stack, the records and plugin files Crash Logger found nearby, which plugin's version of each
+record on the crash path the game used (the last in Crash Logger's "Modified by" chain), and how sure the steps are.
 
 When the instruction the log shows at a fault in the game is not the game's own instruction there, the game's code was
-changed in memory (in practice by an SKSE plugin, often one built for another game version); the tool says so instead
-of reading the file's code, which does not apply. Under
-MO2, point it at the folder the game sees; the tool does not name the mod folder a file came from.
+changed in memory (in practice by an SKSE plugin, often one built for another game version); the page says so instead
+of reading the file's code, which does not apply.
 
-The names need two tables in `cache/`, neither shipped here:
+## Build
+
+1. The plugin and the reader, as under [The SKSE plugin](#the-skse-plugin). `Explain.exe <LEANCrashHelper.data> <crash log>
+   [page.html]` in the build folder prints one explanation, for work on the reader.
+2. The downloads: `python -I package.py <the plugin's build folder>` writes both into `build/`, from the indexes and names
+   in `cache/`. `python -I package.py --data` writes only `build/LEANCrashHelper.data`.
+3. The test: `python -I tests/test_reader.py <the plugin's build folder>`.
+
+The names need two tables in `cache/`, neither kept here:
 
 - `<version>/game-names.tsv`: class fields, which class a global holds and function names, built for 1.6.1170 from
   CommonLibSSE-NG (GPL-3.0) as extracted by EffectMap: `python -I gamenames.py <EffectMap>/out/commonlib <unpacked
   SkyrimSE.exe 1.6.1170> <CommonLibSSE-NG include folder>` (the include folder gives the per-runtime accessors), then carried to each other version with `python -I gamenames.py carry <version> <map.tsv>`
   (the map from a function and data matcher; for SE and VR it also brings the AE-keyed community names over).
-  Without it the page still renders, with offsets instead of field names.
 - `skyrimae.rename`: the Address Library Database's community function names, from `meh321/AddressLibraryDatabase` on
-  GitHub. It states no licence, so the player's package leaves these names out. Over 452 logs that took the sentence
-  "It happened in ..." from 22 verdicts and a function name from one, and changed no other verdict.
+  GitHub. It states no licence, so `package.py` leaves these names out of the downloads.
 
 What the kernel says of the game's code is worked out beforehand, once per game version, into
 `cache/<version>/index.bin` (about 23 MB, no game code in it): the state at every memory access and call, where each
 instruction starts, and the class of every function table. A log of a version without its index is explained from the
-log alone, and the console says so. To build one (about 8 minutes, plus a few for the version's facts the first time):
+log alone, and the page says so. To build one (about 8 minutes, plus a few for the version's facts the first time):
 
 ```
 python -I gameindex.py <version> <unpacked game executable>
@@ -74,17 +69,6 @@ A Steam executable must be the unpacked one (it is encrypted on disk; Steamless 
 is. One whose timestamp and size are not the version's is refused.
 
 Build the kernel first: `cd kernel` and `cargo build --release`.
-
-### A player's crashes together
-
-```
-python -I history.py <folder of crash logs | log files...>
-```
-
-Groups the crashes by place (module and offset), most frequent first, and for each place names the plugins and SKSE
-DLLs that changed in the crash just before its first one, and those that went away after its last one. Needs neither
-the kernel nor the game. A change next to a crash's start or end is a lead, not proof: the logs show only crashes,
-not the sessions in between. A log without a plugin list (cut off) is left out of that list's comparison.
 
 ## How it works
 
@@ -97,7 +81,7 @@ the return address in the log's stack, so the log's stack values and saved regis
 
 ### The verdict
 
-`narrate.py` holds no list of known crashes. It translates each input completely and puts the answer together from the
+`plugin/reader/Narrate.cpp` holds no list of known crashes. It translates each input completely and puts the answer together from the
 parts, so a crash nobody has seen before gets an answer too:
 
 - **what failed**: every exception, and every place the processor can stop at;
@@ -108,7 +92,7 @@ parts, so a crash nobody has seen before gets an answer too:
   failing value; *a lead* means the failing code was only working with it or was called by it;
 - **what to do**: steps by the sort of suspect. With no suspect, the part of the game it happened in and the mods that touch it.
 
-The unit tests feed random values, every form of kernel term and every kind of stop through it. A crash that needs its
+A crash that needs its
 own rule is a gap in one of these translations: fix the translation, never add the crash or a mod's name.
 
 ## The SKSE plugin
@@ -124,7 +108,7 @@ before.
 
 It also saves `LEANCrashHelper-memory.bin` there, once per crash address: what the registers, the stack and the game globals
 used on the call stack point to, followed outwards level by level (at most 16 MB), which addresses exist, and the other
-threads' registers and innermost stack. `snapshot.py` reads it when its registers equal the log's, and the kernel's terms
+threads' registers and innermost stack. `plugin/reader/Memory.cpp` reads it when its registers equal the log's, and the kernel's terms
 then get real values: each place on the path shows what it held, several possible sources become the one that fits, an
 object is named from its own function table, and the verdict says whether the bad address exists, whether the place
 changed after it was read, and whether another thread held the same object. It shows the memory at the crash, not who
@@ -141,10 +125,12 @@ cmake --preset build-relwithdebinfo-windows-msvc-flatrim
 cmake --build --preset relwithdebinfo-windows-msvc-flatrim
 ```
 
-`cmake --list-presets` shows the others (VR, debug, clang-cl). Every build writes `build/LEANCrashHelper X.Y.Z.zip`
-(`SKSE/Plugins/LEANCrashHelper.dll`, `.ini` and `.pdb`; the VR build `LEANCrashHelper VR X.Y.Z`). `HookTest.exe` in the
+`cmake --list-presets` shows the others (VR, debug, clang-cl). The build folder then holds the plugin, the reader
+(`plugin/reader/`: `LEANCrashHelper.exe` and, for work on it, `Explain.exe`; PCRE2 and liblzma, no CommonLib) and
+`HookTest.exe`. `HookTest.exe` in the
 build folder stands in for the game: it hooks two of its own functions the way plugins do, crashes inside them and
-checks the report names both and where they lead. After adding or removing a source file, run `python ProjectGen.py`.
+checks the report names both and where they lead. After adding or removing a source file, run `python ProjectGen.py`
+(the reader's files are listed in `CMakeLists.txt`).
 
 ## The kernel copy
 
@@ -156,7 +142,7 @@ existing rule for a called pointer), so the walk goes on past it; the report lis
 kernel's 458 cases pass, a whole-game run gives 158,162 facts, and 500 functions checked again from the
 saved file give the same text.
 
-`data/axioms-1170.tsv` is EffectMap's axioms file at the same commit; `data/functions-1.6.1170.txt` is its list of
+`data/axioms-1.6.1170.tsv` is EffectMap's axioms file at the same commit; `data/functions-1.6.1170.txt` is its list of
 function starts.
 
 ## Known limits
@@ -185,16 +171,16 @@ function starts.
 - A DLL that handed the game a value may only have passed it on (a hook that calls the game's own function).
 - Text left over in an unused part of an active function's stack can name a file or save that has nothing to do with the crash;
   files are therefore always a lead.
-- `--data` reads only archives of version 104 and 105 with stored names; a mesh's source ignores the order the game loads archives in when several hold it (it lists them all).
 - With no game code on the call stack (mostly crashes inside plugins and drivers) or a game version without data, the kernel
   has nothing to trace: the verdict comes from the log alone.
-- A log whose tabs or line breaks were lost when it was pasted is read only in part.
-- The plugin scan misses plugins that find their patch site by a byte pattern, and plugins built for another game
-  version (they hold that version's ID or address); a match means a plugin may patch there, not that it does.
+- A log whose line breaks were lost when it was pasted is read only in part, and of a file with several logs only the first.
+- The snapshot and the hook report are missing after a stack overflow and after an unhandled C++ error.
+- "The closest mod on the call stack" can be one that hooks something the game does every frame and has no part in the crash.
 - A call stack is followed only through probable game frames in an unbroken run from the first one.
 
 Every statement rests on the kernel's premises (`kernel/RULES.md`).
 
 ## Licence
 
-GPL-3.0, see `LICENSE`. The class and field names come from CommonLibSSE-NG (GPL-3.0).
+GPL-3.0, see `LICENSE`. The class and field names come from CommonLibSSE-NG (GPL-3.0). The downloads' `LICENSE.txt` holds the licences of every
+library built in.

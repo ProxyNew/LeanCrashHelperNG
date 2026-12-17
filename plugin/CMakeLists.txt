@@ -24,7 +24,7 @@ else()
 	set(NAME "LEANCrashHelper")
 endif ()
 set(AUTHOR "ProxyNew")
-set(VERSION 0.2.0)
+set(VERSION 0.10.0)
 
 project(
 	${NAME}
@@ -201,42 +201,35 @@ target_link_libraries(HookTest PRIVATE zydis)
 # Patches its own functions by address, so no incremental-link jump stubs in between
 target_link_options(HookTest PRIVATE /INCREMENTAL:NO)
 
-# ---- Bundle the mod ----
+# ---- The reader ----
 
-# Lays the DLL and PDB out the way the mod is installed, and zips it:
-#   <build dir>/bundle/<BUNDLE_NAME>/SKSE/Plugins/<NAME>.dll and .pdb
-#   <build dir>/../<BUNDLE_NAME>.zip  (`build/` with the presets, shared by every preset: the last build of a version and variant overwrites the zip)
-# BUNDLE_NAME holds the mod name and version, e.g. `LEANCrashHelper 0.1.0`
-if (ENABLE_SKYRIM_VR)
-	set(BUNDLE_NAME "LEANCrashHelper VR ${PROJECT_VERSION}")
-else ()
-	set(BUNDLE_NAME "LEANCrashHelper ${PROJECT_VERSION}")
-endif ()
+# LEANCrashHelper.exe turns a crash log into a page: the plugin starts it with the game, a player starts it for an old log.
+# Explain.exe is the same code for the command line, for work on it
+find_package(PCRE2 CONFIG REQUIRED COMPONENTS 8BIT)
+find_package(LibLZMA REQUIRED)
 
-cmake_path(SET BUNDLE_ZIP NORMALIZE "${CMAKE_CURRENT_BINARY_DIR}/../${BUNDLE_NAME}.zip")
-
-set(
-	BUNDLE_COMMAND
-		${CMAKE_COMMAND}
-			"-DBUNDLE_DIR=${CMAKE_CURRENT_BINARY_DIR}/bundle/${BUNDLE_NAME}"
-			"-DBUNDLE_ZIP=${BUNDLE_ZIP}"
-			"-DPLUGIN_DLL=$<TARGET_FILE:${PROJECT_NAME}>"
-			"-DPLUGIN_PDB=$<TARGET_PDB_FILE:${PROJECT_NAME}>"
-			-P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/bundle.cmake"
+add_library(
+	reader
+	STATIC
+		reader/Crash.cpp
+		reader/Data.cpp
+		reader/Explain.cpp
+		reader/History.cpp
+		reader/Memory.cpp
+		reader/Names.cpp
+		reader/Narrate.cpp
+		reader/Page.cpp
+		reader/Place.cpp
+		reader/Text.cpp
 )
+target_compile_features(reader PUBLIC cxx_std_23)
+target_compile_definitions(reader PUBLIC _UNICODE)
+target_compile_options(reader PUBLIC /utf-8)
+target_link_libraries(reader PUBLIC PCRE2::8BIT LibLZMA::LibLZMA)
 
-add_custom_command(
-	TARGET ${PROJECT_NAME}
-	POST_BUILD
-	COMMAND ${BUNDLE_COMMAND}
-	VERBATIM
-)
+add_executable(LEANCrashHelperReader WIN32 reader/main.cpp)
+set_target_properties(LEANCrashHelperReader PROPERTIES OUTPUT_NAME LEANCrashHelper PDB_NAME LEANCrashHelperReader)
+target_link_libraries(LEANCrashHelperReader PRIVATE reader comdlg32 ole32 shell32)
 
-# Runs on every full build, after the plugin. A POST_BUILD step only runs when the plugin relinks, so on its own it would not restore a deleted bundle
-add_custom_target(
-	${PROJECT_NAME}Bundle
-	ALL
-	COMMAND ${BUNDLE_COMMAND}
-	VERBATIM
-)
-add_dependencies(${PROJECT_NAME}Bundle ${PROJECT_NAME})
+add_executable(Explain reader/Cli.cpp)
+target_link_libraries(Explain PRIVATE reader)

@@ -15,7 +15,6 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = "1.6.1170"
-SE_IDS = ("1.5.97", "1.4.15")  # logs that give SE Address Library IDs, which the AE names file does not use
 
 
 def table(version):
@@ -46,28 +45,10 @@ FORMS = {"RUNTIME_DATA_ACCESSOR": ("S", "pair", 1), "RUNTIME_DATA_ACCESSOR_EX": 
          "RUNTIME_CAST_ACCESSOR_VERSIONED": ("B", "gate", 2), "RUNTIME_CAST_ACCESSOR_VERSIONED_VR": ("B", "member", 2)}
 
 
-def ver(text):
-    """(1, 6, 640) from '1.6.640' or 'SKSE::RUNTIME_SSE_1_6_640'."""
-    return tuple(int(x) for x in re.findall(r"\d+", text.split("RUNTIME_")[-1])[-3:])
-
-
-def offset(version, rule):
-    """Where a per-runtime member sits in version (a 'x.y.z' text), or None when that runtime has none."""
+def numbers(rule):
+    """Whether a rule's offsets are numbers (a few use named constants, which the reader cannot place)."""
     r = rule.split(",")
-    v, vr = ver(version), version == "1.4.15"
-    ae = not vr and v >= (1, 6, 317)
-    n = lambda k: int(r[k], 0)
-    if r[0] == "pair":
-        return n(2) if vr else n(1)
-    if r[0] == "gate":
-        return n(2) if v < ver(r[1]) else n(3)
-    if r[0] == "member":
-        return (n(2) if v < ver(r[1]) else n(4)) if ae else n(3) if vr else n(2)
-    if r[0] == "from":
-        return n(2) if not vr and v >= ver(r[1]) else None
-    if r[0] == "aefrom":
-        return n(2) if ae and v >= ver(r[1]) else None
-    return n(1) if {"vr": vr, "se": not vr, "ae": ae}[r[0]] else None
+    return all(re.fullmatch(r"0x[0-9A-Fa-f]+|\d+", x) for x in r[1 if r[0] in ("pair", "vr", "se", "ae") else 2:])
 
 
 def relocated(src, include):
@@ -93,14 +74,7 @@ def relocated(src, include):
                     rule = ("gate," + a[0] + "," + ",".join(a[2:])) if m[2] else "pair," + ",".join(a[1:] if len(a) > 2 else a[1:] * 2)
                     out.append(("R", cls, "S", short(m[3]), re.sub(r"^(Get|As)", "", m[1]), rule))
                     break
-    good = []
-    for row in out:  # offsets must be numbers (a few use named constants)
-        try:
-            offset("1.6.1170", row[5]), offset("1.5.97", row[5]), offset("1.4.15", row[5])
-            good.append(row)
-        except (ValueError, IndexError):
-            pass
-    return good
+    return [row for row in out if numbers(row[5])]
 
 
 def build(src, exe, include):
@@ -158,165 +132,6 @@ def build(src, exe, include):
         for row in out:
             f.write("\t".join(row) + "\n")
     return len(out)
-
-
-# A plain phrase for the game types a crash most often runs through; a type not listed shows by its own name.
-GLOSSARY = [
-    (r"PlayerCharacter$", "the player"),
-    (r"(Actor|Character)$", "an NPC or creature"),
-    (r"TESObjectREFR$", "a placed object in a cell"),
-    (r"TESObjectCELL$", "a cell"),
-    (r"TESForm$", "a record"),
-    (r"ActorKnowledge$", "what one actor knows about another, for detection"),
-    (r"AIProcess$", "an actor's AI state"),
-    (r"NavMeshObstacleManager$", "the manager of objects that block NPC paths"),
-    (r"BSLightingShaderMaterial\w*$", "a mesh's material: its textures and shader settings"),
-    (r"NiSourceTexture$", "a texture"),
-    (r"(BSXAudio2Audio|BSAudioManager|BSAudio)$", "the game's sound system"),
-    (r"\w*GameSound$", "a playing sound"),
-    (r"(NiNode|BSFadeNode|NiAVObject)$", "a node of a 3D model"),
-    (r"\w*TriShape$", "a mesh shape"),
-    (r"(hkp|bhk)\w+$", "a physics object"),
-    (r"BSScript::\w+$", "part of the Papyrus script engine"),
-]
-
-# The game system a crash is in, from the class names along its path and its functions.
-SYSTEMS = [
-    (r"BSLightingShader|BSShader|BSBatchRenderer|BSGraphics|Material|NiSourceTexture|BSRender", "rendering (shaders, materials and textures)"),
-    (r"NavMesh|Navmesh|Pathing|PathingRequest", "NPC pathfinding (navmesh)"),
-    (r"ActorKnowledge|Detection", "AI detection (who notices whom)"),
-    (r"XAudio|BSAudio|BSSound|GameSound|Sound", "sound"),
-    (r"\bhkp|\bbhk|Havok", "physics (Havok)"),
-    (r"\bhkb|Animation|BShkb|Behavior", "animation (behaviour graphs)"),
-    (r"BSScript|Papyrus|VirtualMachine", "Papyrus scripts"),
-    (r"SaveLoad|BGSSave|BGSLoad", "saving and loading"),
-    (r"GFx|Scaleform|Menu\b|UI\b", "the interface (menus)"),
-    (r"AIProcess|HighProcess|Actor|Character", "actors (NPCs and creatures)"),
-    (r"TESObjectCELL|GridCell|TESWorldSpace", "cell loading"),
-    (r"NiNode|NiAVObject|BSFadeNode|TriShape|NiSkin", "3D models (meshes and skeletons)"),
-]
-
-
-def phrase(cls):
-    for pat, text in GLOSSARY:
-        if re.search(pat, cls or ""):
-            return text
-    return None
-
-
-def system(names):
-    text = " ".join(n for n in names if n)
-    return next((s for pat, s in SYSTEMS if re.search(pat, text)), None)
-
-
-def array_elem(t):
-    m = re.match(r"BS(?:TArray|TSmallArray|ScrapArray)<(.+?)(?:, [\w:<>]+Allocator\w*<?\d*>?)?>$", t)
-    return m[1] if m else None
-
-
-def pointee(t):
-    m = re.match(r"(?:NiPointer|BSTSmartPointer<|hkRefPtr)<?(.+?)(?:, \w+)?>$", t) or re.match(r"(?:const )?([\w:]+(?:<.+>)?) \*$", t)
-    return m[1] if m else None
-
-
-class Names:
-    def __init__(self, version=BASE):
-        self.fields, self.bases, self.poly, self.globals, self.funcs = {}, {}, set(), {}, {}
-        moved = []
-        if os.path.exists(table(version)):
-            with open(table(version), encoding="utf-8") as f:
-                for line in f:
-                    r = line.rstrip("\n").split("\t")
-                    if r[0] == "F":
-                        self.fields.setdefault(r[1], []).append((int(r[2]), int(r[3]), r[4], r[5], r[6], r[7]))
-                    elif r[0] == "B":
-                        if r[2] == "1":
-                            self.poly.add(r[1])
-                        self.bases[r[1]] = [(b.rsplit("@", 1)[0], int(b.rsplit("@", 1)[1])) for b in r[3].split(";") if "@" in b]
-                    elif r[0] == "G":
-                        self.globals[int(r[1], 16)] = r[2]
-                    elif r[0] == "R":
-                        moved.append(r[1:])
-                    else:
-                        self.funcs.setdefault(int(r[1], 16), r[2])
-        self.ids = {} if version in SE_IDS else load_rename()  # SE versions get the names carried into the table
-        for cls, kind, t, name, rule in moved:  # the table holds 1.6.1170's layout; move these to version's
-            old, new = offset(BASE, rule), offset(version, rule)
-            if kind == "B":
-                for k, bs in self.bases.items():
-                    at = 0 if k == cls else next((o for b, o in bs if b == cls), None)
-                    if at is None:
-                        continue
-                    shift = {(x, at + old + rel) for x, rel in [(t, 0)] + self.bases.get(t, [])} if old is not None else set()
-                    bs[:] = [p for p in bs if p not in shift]
-                    if new is not None:
-                        bs += [(x, at + new + rel) for x, rel in [(t, 0)] + self.bases.get(t, [])]
-                continue
-            inner = self.fields.get(f"{cls}::{t}") or self.fields.get(t) or []
-            size = max((o + s for o, s, *_ in inner), default=8)
-            if old is not None and old != new:  # 1.6.1170's copy of the member's fields, in place
-                self.fields[cls] = [x for x in self.fields.get(cls, []) if not old <= x[0] < old + size]
-            if new is None or (old == new and inner):
-                continue
-            if inner:  # flat, as 1.6.1170's table has them
-                self.fields.setdefault(cls, []).extend((new + o,) + tuple(rest) for o, *rest in inner)
-            else:
-                kind_ = "ptr" if t.endswith("*") else "value"
-                self.fields.setdefault(cls, []).append((new, size, name[0].lower() + name[1:], t, kind_, pointee(t) or ""))
-
-    def function(self, rva, fid):
-        """A function's name: CommonLib's, else the Address Library Database's (its *_ guesses made readable)."""
-        n = self.funcs.get(rva) or (self.ids.get(fid) if fid else None)
-        if not n:
-            return None
-        n = n.rstrip("*").rstrip("_")
-        n = re.sub(r"::Func(\d+)$", r"::virtual function \1", n)
-        n = re.sub(r"::Unk_([0-9A-F]+)$", lambda m: f"::virtual function {int(m[1], 16)}", n)
-        return re.sub(r"::sub$", " (unnamed function)", n)
-
-    def field(self, cls, off, depth=0):
-        """The field of cls that starts at off -> (name, type, kind, pointee); looks through bases and nested structs."""
-        for o, size, name, t, kind, pt in self.fields.get(cls, []):
-            if o <= off < o + size and kind == "value" and depth < 4:  # a nested struct's own member, even at its start
-                inner = self.field(t, off - o, depth + 1)
-                if inner:
-                    return (f"{name}.{inner[0]}",) + inner[1:]
-            if o == off:
-                return name, t, kind, pt
-        for b, bo in self.bases.get(cls, []):
-            if depth < 6 and bo <= off:
-                found = self.field(b, off - bo, depth + 1)
-                if found:
-                    return found
-        return None
-
-    def kin(self, cls):
-        """cls and every class it is built on."""
-        return {cls}.union(*(self.kin(b) for b, _ in self.bases.get(cls, [])))
-
-    def foreign(self, have, want):
-        """Whether an object of class have cannot be the object of class want that belongs there."""
-        return bool(have and want and have in self.fields and want in self.fields and want not in self.kin(have) and have not in self.kin(want))
-
-    def parts(self, cls, at=0, depth=0):
-        """The base objects with a function table inside cls after its start -> {offset: class}. The log gives a pointer to one the whole's type."""
-        out = {}
-        for b, bo in self.bases.get(cls, []):
-            if depth < 6:
-                out.update({o: c for o, c in self.parts(b, at + bo, depth + 1).items() if o not in out})
-                if at + bo and b in self.poly:
-                    out[at + bo] = b
-        return out
-
-    def relabel(self, raws, whole):
-        """Logged values with each pointer to an inner part, when the whole object's start is logged too, under the part's own class."""
-        whole = {(raw[0], raw[1]) for raw in whole}
-        out = {}
-        for k, raw in raws.items():
-            m = re.match(r"\((\w+)\*\)", raw[1] or "")
-            part = next((c for o, c in self.parts(m[1]).items() if (raw[0] - o, raw[1]) in whole), None) if m else None
-            out[k] = (raw[0], f"({part}*) in {m[1]}", raw[2]) if part else raw
-        return out
 
 
 def load_rename():

@@ -30,14 +30,12 @@ std::wstring Setting(std::string_view key)
 void StartReader(const std::filesystem::path& a_logs)
 {
 	std::error_code error;
-	const auto      home = std::filesystem::absolute("Data/SKSE/Plugins/LEANCrashHelper", error);
-	const auto      python = home / L"python\\pythonw.exe";
-	if (!std::filesystem::exists(python, error)) {
+	const auto      reader = std::filesystem::absolute("Data/SKSE/Plugins/LEANCrashHelper/LEANCrashHelper.exe", error);
+	if (!std::filesystem::exists(reader, error)) {
 		return;
 	}
 	// The "." keeps a folder's last backslash from escaping the quote
-	auto command = std::format(LR"("{}" -I -B -X utf8 "{}" --watch {} "{}")", python.wstring(), (home / L"app\\player.py").wstring(),
-		GetCurrentProcessId(), (a_logs / L".").wstring());
+	auto command = std::format(LR"("{}" --watch {} "{}")", reader.wstring(), GetCurrentProcessId(), (a_logs / L".").wstring());
 	STARTUPINFOW        startup{ .cb = sizeof(startup) };
 	PROCESS_INFORMATION process{};
 	if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {

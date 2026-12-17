@@ -8,7 +8,6 @@ then carry it to another version:  python -I gamenames.py carry <version> <map.t
 map.tsv: one row per matched item, "<AE ID or -> <1.6.1170 RVA> <the version's RVA>" (hex RVAs, tab-separated), from
 a function and data matcher such as CreationKitMcp's version_map. Class layouts are taken as 1.6.1170's.
 """
-import gzip
 import os
 import re
 import struct
@@ -20,7 +19,7 @@ SE_IDS = ("1.5.97", "1.4.15")  # logs that give SE Address Library IDs, which th
 
 
 def table(version):
-    return os.path.join(HERE, "cache", version, "game-names.tsv.gz")
+    return os.path.join(HERE, "cache", version, "game-names.tsv")
 RENAME = os.path.join(HERE, "cache", "skyrimae.rename")
 
 
@@ -155,7 +154,7 @@ def build(src, exe, include):
         cls = owners[0][0] if len({o[0] for o in owners}) == 1 else owners[0][1]
         out.append(("N", f"{target - base:x}", f"{cls}::{owners[0][2]}"))
     os.makedirs(os.path.dirname(table(BASE)), exist_ok=True)
-    with gzip.open(table(BASE), "wt", encoding="utf-8", newline="\n") as f:
+    with open(table(BASE), "w", encoding="utf-8", newline="\n") as f:
         for row in out:
             f.write("\t".join(row) + "\n")
     return len(out)
@@ -225,7 +224,7 @@ class Names:
         self.fields, self.bases, self.poly, self.globals, self.funcs = {}, {}, set(), {}, {}
         moved = []
         if os.path.exists(table(version)):
-            with gzip.open(table(version), "rt", encoding="utf-8") as f:
+            with open(table(version), encoding="utf-8") as f:
                 for line in f:
                     r = line.rstrip("\n").split("\t")
                     if r[0] == "F":
@@ -342,7 +341,7 @@ def carry(version, mapfile):
         if aeid != "-":
             ids[aeid] = int(new, 16)
     out = []
-    with gzip.open(table(BASE), "rt", encoding="utf-8") as f:
+    with open(table(BASE), encoding="utf-8") as f:
         for line in f:
             r = line.rstrip("\n").split("\t")
             if r[0] in ("G", "N"):
@@ -353,7 +352,7 @@ def carry(version, mapfile):
             out.append(r)
     out += [("N", f"{ids[k]:x}", v) for k, v in load_rename().items() if k in ids]
     os.makedirs(os.path.dirname(table(version)), exist_ok=True)
-    with gzip.open(table(version), "wt", encoding="utf-8") as f:
+    with open(table(version), "w", encoding="utf-8") as f:
         f.writelines("\t".join(r) + "\n" for r in out)
     return len(out)
 

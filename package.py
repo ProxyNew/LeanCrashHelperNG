@@ -5,20 +5,24 @@ version in cache/). build/LEANCrashHelper Manual X.Y.Z.zip: the same reader with
 LEANCrashHelper.bat to pick a log by hand. The Address Library Database's function names state no licence, so they stay
 out, also of the tables they were carried into.
 """
-import gzip
 import os
 import re
 import shutil
+import subprocess
 import sys
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import leancrashhelper as c  # noqa: E402
 CODE = ["leancrashhelper.py", "gameindex.py", "gamenames.py", "history.py", "narrate.py", "player.py", "plugins.py", "report.py", "snapshot.py"]
 
+# what of Python the reader uses; of Python's library (python312.zip) it gets the modules its own code loads, as plain files
+PYTHON = ["LICENSE.txt", "pythonw.exe", "python312.dll", "vcruntime140.dll", "_ctypes.pyd", "libffi-8.dll", "_lzma.pyd"]
+
 
 def rows(version):
-    with gzip.open(c.cache(version, "game-names.tsv.gz"), "rt", encoding="utf-8") as f:
+    with open(c.cache(version, "game-names.tsv"), encoding="utf-8") as f:
         return f.readlines()
 
 
@@ -29,7 +33,17 @@ def main():
     shutil.unpack_archive(sys.argv[2], out)
     home = os.path.join(out, "SKSE", "Plugins", "LEANCrashHelper")
     app = os.path.join(home, "app")
-    shutil.copytree(sys.argv[1], os.path.join(home, "python"))
+    os.remove(os.path.join(out, "SKSE", "Plugins", "LEANCrashHelper.pdb"))
+    os.makedirs(os.path.join(home, "python"))
+    for name in PYTHON:
+        shutil.copy(os.path.join(sys.argv[1], name), os.path.join(home, "python"))
+    ask = f"import sys; sys.path.insert(0, {HERE!r}); import encodings.cp1252, traceback, " + ", ".join(n[:-3] for n in CODE)
+    ask += "; print(*[m.__spec__.origin for m in list(sys.modules.values()) if getattr(m, '__spec__', None)], sep='\\n')"
+    used = subprocess.run([os.path.join(sys.argv[1], "python.exe"), "-I", "-B", "-X", "utf8", "-c", ask], capture_output=True, text=True, check=True).stdout
+    with zipfile.ZipFile(os.path.join(sys.argv[1], "python312.zip")) as z:
+        z.extractall(os.path.join(home, "python", "lib"), {x.split("python312.zip")[1][1:].replace("\\", "/") for x in used.splitlines() if "python312.zip" in x})
+    with open(os.path.join(home, "python", "python312._pth"), "w") as f:
+        f.write("lib\n.\n")
     os.makedirs(os.path.join(app, "data"))
     for name in CODE:
         shutil.copy(os.path.join(HERE, name), app)
@@ -39,7 +53,7 @@ def main():
         os.makedirs(os.path.join(app, "cache", v))
         shutil.copy(c.cache(v, "index.bin"), os.path.join(app, "cache", v))
         shutil.copy(c.datafile(v, "functions"), os.path.join(app, "data"))
-        with gzip.open(os.path.join(app, "cache", v, "game-names.tsv.gz"), "wt", encoding="utf-8") as f:
+        with open(os.path.join(app, "cache", v, "game-names.tsv"), "w", encoding="utf-8") as f:
             f.writelines(r for r in rows(v) if not r.startswith("N\t") or r.split("\t")[2] in ours)
     print(shutil.make_archive(out, "zip", out))
     manual = os.path.join(HERE, "build", f"LEANCrashHelper Manual {version}")

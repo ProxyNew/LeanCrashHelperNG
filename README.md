@@ -52,7 +52,7 @@ MO2, point it at the folder the game sees; the tool does not name the mod folder
 
 The names need two tables in `cache/`, neither shipped here:
 
-- `<version>/game-names.tsv.gz`: class fields, which class a global holds and function names, built for 1.6.1170 from
+- `<version>/game-names.tsv`: class fields, which class a global holds and function names, built for 1.6.1170 from
   CommonLibSSE-NG (GPL-3.0) as extracted by EffectMap: `python -I gamenames.py <EffectMap>/out/commonlib <unpacked
   SkyrimSE.exe 1.6.1170> <CommonLibSSE-NG include folder>` (the include folder gives the per-runtime accessors), then carried to each other version with `python -I gamenames.py carry <version> <map.tsv>`
   (the map from a function and data matcher; for SE and VR it also brings the AE-keyed community names over).

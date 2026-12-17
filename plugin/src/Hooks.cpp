@@ -235,7 +235,7 @@ namespace
 		Put("%s\ntime %04u-%02u-%02u %02u:%02u:%02u\nexception %08lX at %s\n", kName, now.wYear, now.wMonth, now.wDay, now.wHour,
 			now.wMinute, now.wSecond, e->ExceptionRecord->ExceptionCode, Where(reinterpret_cast<uintptr_t>(e->ExceptionRecord->ExceptionAddress), a, sizeof a));
 		CONTEXT c = *e->ContextRecord;  // walk the stack the way the unwinder does, scanning each game frame
-		for (int frame = 0; frame < 48 && c.Rip; ++frame) {
+		for (int frame = 0; frame < 48 && (c.Rip || !frame); ++frame) {
 			ScanFunction(c.Rip);
 			if (!Up(c))
 				break;

@@ -1,7 +1,8 @@
 """Build the player's downloads: python -I package.py <the plugin's build folder>
 
 build/LeanCrashHelperNG X.Y.Z.zip, a mod: the plugin, its settings, and the reader it starts (the program, the licences).
-build/Data for Skyrim <game version>.zip: the kernel's data for that version, installed with it.
+build/Data for Skyrim <game version>.zip: what is known of that version's code, installed with it. Made from cache/<game version>/,
+which is not in the repository: index.bin (plugin/reader/Data.cpp describes it), functions.txt and game-names.tsv (gamenames.py).
 build/LeanCrashHelperNG Manual X.Y.Z.zip: the reader alone, with every version's data.
 --data writes only build/data/<game version>.data, the reader's data files (plugin/reader/Data.cpp reads them). The Address Library
 Database's function names state no licence, so they stay out of it, also where they were carried into a table.
@@ -46,7 +47,7 @@ def write_data():
         rows = read("cache", v, "game-names.tsv").decode().splitlines()
         ours = ours or {r.split("\t")[2] for r in rows if r.startswith("N\t")}
         names = "\n".join(r for r in rows if not r.startswith("N\t") or r.split("\t")[2] in ours)
-        starts = "\n".join(x.split()[0] for x in read("data", f"functions-{v}.txt").decode().splitlines() if x.strip())
+        starts = "\n".join(x.split()[0] for x in read("cache", v, "functions.txt").decode().splitlines() if x.strip())
         container(os.path.join(DATA, v + ".data"), [(f"{v}/i", read("cache", v, "index.bin")), (f"{v}/n", lzma.compress(names.encode())), (f"{v}/f", lzma.compress(starts.encode()))])
 
 

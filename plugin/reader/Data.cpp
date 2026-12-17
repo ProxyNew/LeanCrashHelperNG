@@ -1,6 +1,13 @@
 // <version>.data, one file per game version (package.py writes them): "LCHDATA1", the number of pieces, then per piece its name
-// (16 bytes), position and size. There are three: <version>/i, the index (gameindex.py), and packed with xz <version>/n, the names
+// (16 bytes), position and size. There are three: <version>/i, the index, and packed with xz <version>/n, the names
 // (gamenames.py), and <version>/f, where the functions start.
+//
+// The index holds what an analysis of the game's code (the kernel) found, and no game code: xz blocks of text, a table of them
+// (xz), and the table's length in the last 4 bytes. The table has "image <first rva> <end>" per code section, "class <rva of a
+// function table> <offset in the object> <class>" and "block <first function> <position> <length>". A block has per function
+// "F <rva>"; its instructions, one a line, as "<size> <mnemonic>" with the operands of calls and jumps; "= <answer> <1 when it
+// rests on a function not known>"; and per call or memory access "@<rva> <stack depth>" with the places that changed since the
+// one before: "<place> <value>", or "-<place>" for one not known any more.
 #include "Reader.h"
 
 #include <lzma.h>

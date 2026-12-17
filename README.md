@@ -25,12 +25,14 @@ text from the game, such as folder and character names; keep that in mind before
 
 ## How it works
 
+The data file of a game version says, for each instruction of the game that calls a function or uses memory, where the
+values in the registers came from. It is worked out beforehand by a separate analysis of the game's code, called the
+kernel on the page, and holds no game code.
+
 | Folder | What it is |
 | --- | --- |
-| `kernel/` | Reads the game's machine code and works out, for each instruction, what every register and stack slot holds in terms of the function's inputs. [RULES.md](kernel/RULES.md) states its rules and assumptions. |
-| `gameindex.py`, `gamenames.py`, `data/` | Build the data file of a game version: the kernel's answers, and the names of classes, fields and functions. It holds no game code. |
 | `plugin/src/` | The SKSE plugin. At a crash it records which DLLs changed the game code on the call stack, and the memory around the crash. It starts the reader with the game. |
-| `plugin/reader/` | The reader, `LeanCrashHelperNG.exe`. It joins the kernel's answers over the call stack, puts the log's values beside them, and writes the page. |
+| `plugin/reader/` | The reader, `LeanCrashHelperNG.exe`. It joins what the data file says of each function over the call stack, puts the log's values beside them, and writes the page. |
 
 The reader has no list of known crashes. It translates every kind of error, value and source into words and builds the
 answer from those parts. A suspect is *part of the crash* when it is the failing code, or supplied or held the failing
@@ -60,17 +62,9 @@ cmake --build tests/build --config RelWithDebInfo
 ctest --test-dir tests/build -C RelWithDebInfo
 ```
 
-The data files need Python, Rust and an unpacked executable of the game version:
-
-```
-cd kernel && cargo build --release && cd ..
-python -I gameindex.py <version> <unpacked game executable>
-python -I gamenames.py <folder of the tables> <unpacked SkyrimSE.exe 1.6.1170> <CommonLibSSE-NG include folder>
-python -I gamenames.py carry <version> <map.tsv>
-python -I package.py plugin/build/relwithdebinfo-windows-msvc
-```
-
-`gamenames.py` describes its input tables, which are not in this repository. `package.py` writes the downloads into `build/`.
+`package.py` makes the downloads, and `gamenames.py` the names of classes, fields and functions. The analysis that makes the
+data files is a separate project and not part of this repository; to use your own build, take the data files from the
+downloads. [Data.cpp](plugin/reader/Data.cpp) describes their format.
 
 ## Limits
 
@@ -81,6 +75,7 @@ python -I package.py plugin/build/relwithdebinfo-windows-msvc
 - A DLL that handed the game a bad value may only have passed it on.
 - Class, field and function names come from CommonLibSSE-NG, which is community reverse engineering and can be wrong.
   1.6.1170 is the reference; the other versions have fewer names and fewer functions covered.
+- A hook inside a small game function without unwind data is not listed.
 - Nothing is recorded after a stack overflow or an unhandled C++ error; the log alone is explained.
 
 ## Licence

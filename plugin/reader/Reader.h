@@ -127,7 +127,7 @@ struct Insn
 	string text;
 };
 
-class Index  // what the kernel says of one game version (gameindex.py builds it and describes the format)
+class Index  // what the kernel says of one game version (Data.cpp describes the format)
 {
 public:
 	struct State

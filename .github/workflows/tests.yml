@@ -19,10 +19,3 @@ jobs:
         run: cmake --build tests/build --config RelWithDebInfo --parallel
       - name: Test
         run: ctest --test-dir tests/build -C RelWithDebInfo --output-on-failure
-  kernel:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - run: cargo build --release --locked
-        working-directory: kernel

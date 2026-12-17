@@ -115,6 +115,10 @@ Crash::Crash(const string& a_text) :
 	if (!stop.has(1) && probable.size() > 2 && lower(probable[0].module) == "kernelbase.dll" && lower(probable[1].module).starts_with("vcruntime") && !thrower) {
 		thrower = probable[2].module;  // an older log without the code: RaiseException, called by the C++ throw
 	}
+	if (exception == "C++ Exception" && !thrower) {  // newer logs name it, and not always with its parameters
+		const auto from = std::find_if(probable.begin(), probable.end(), [](auto& f) { return !re("(?i)^(kernelbase|ntdll|ucrtbase|vcruntime|msvcp).*\\.dll$").match(f.module); });
+		thrower = from == probable.end() ? "an unknown module" : from->module;
+	}
 	if (exception == "EXCEPTION_BREAKPOINT" && module && module != game) {  // DebugBreak is Windows' own, so the caller is meant
 		const auto caller = std::find_if(probable.begin(), probable.end(), [](auto& f) { return !re("(?i)^(kernelbase|kernel32|ntdll|ucrtbase\\w*)\\.dll$").match(f.module); });
 		thrower = caller == probable.end() ? module : caller->module;

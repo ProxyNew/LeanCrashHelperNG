@@ -278,6 +278,9 @@ static optional<Record> record(const RawP& a_raw)
 		return {};
 	}
 	out.type = whole(a_raw);
+	if (out.type == "BGSDefaultObjectManager") {  // the game has one, always in use
+		return {};
+	}
 	for (const auto& name : { get("Name", d), get("Full Name", d), get("Name", base), get("EditorID", d) }) {
 		out.name = out.name.empty() ? name : out.name;
 	}
@@ -443,7 +446,8 @@ static Strs files(const Raws& a_raws)
 	Strs        out;
 	for (const auto& raw : a_raws) {
 		const auto text = re(R"re(\(char\*\) "([^"]*)")re").search(raw->rest)[1];
-		const auto m = length(text) < 200 && (raw->v & 0xFFFFFFFF) > 0xFFFF ? asset.search(text) : Match();  // else a pointer half overwritten by a small number
+		const bool variable = !!re("[A-Z][A-Z0-9_]+=").match(text);  // an environment variable: Windows keeps them all in memory
+		const auto m = !variable && length(text) < 200 && (raw->v & 0xFFFFFFFF) > 0xFFFF ? asset.search(text) : Match();  // else a pointer half overwritten by a small number
 		const bool part = m && m.begin && has("\\/", text.substr(m.begin - 1, 1)) && m[1].find_first_of("\\/") == string::npos;  // only the end of a longer path
 		if (m && !part && !re(R"((?i)skyrim(prefs|custom|vr)?\.ini$)").search(m[1])) {
 			add_new(out, strip(m[1]));
@@ -528,6 +532,14 @@ static std::vector<Suspect> suspects(const Crash& a_crash, const Trace& a_trace)
 		add(a_crash.module ? "near" : "direct", "dll", slot,
 			a_crash.module ? "has its address on top of the stack, so it probably called the code that crashed" : "made the call that crashed", dll_steps(a_crash, slot));
 	}
+	if (out.empty() && probable.size() < 2) {  // the log lost the call stack: the first mod's address near the top of the stack
+		for (auto at = a_crash.stack.begin(); at != a_crash.stack.end() && at->first < 0x100; ++at) {
+			if (const auto dll = re(R"(\(void\* -> (\S.*?\.dll)\+)").match(at->second->rest)[1]; is_mod(dll, a_crash)) {
+				add("near", "dll", dll, "has its address close to the top of the stack, so it probably called the code that crashed", dll_steps(a_crash, dll));
+				break;
+			}
+		}
+	}
 	// the DLL the innermost run of game (or system) code was called from; the kernel says whether the bad value came in there
 	if (const size_t k = first([&](auto& f) { return is_mod(f.module, a_crash) && f.module != module; }); k < probable.size()) {
 		const auto& dll = probable[k].module;
@@ -535,7 +547,7 @@ static std::vector<Suspect> suspects(const Crash& a_crash, const Trace& a_trace)
 		const bool own_thread = std::none_of(probable.begin() + k, probable.end(), [&](auto& f) { return f.module == a_crash.game; });  // nothing of the game called it
 		if (gave || k <= reach || own_thread) {
 			add(gave ? "direct" : "near", "dll", dll,
-				(gave ? "gave the game the value that failed, or passed it on" : in_mod(a_crash) ? "called <b>" + e(module) + "</b>, which crashed" : "called the code that crashed") +
+				(gave ? "gave the game the value that failed, or passed it on" : in_mod(a_crash) ? (!k || probable[k - 1].module == module ? "called <b>" : "called the game's code that called <b>") + e(module) + "</b>, which crashed" : "called the code that crashed") +
 					source(a_crash, probable[k].index),
 				dll_steps(a_crash, dll));
 		}
@@ -732,7 +744,7 @@ static string fault(const Crash& a_crash, const Trace& a_trace)
 	const auto Place_ = upper_first(place);
 	const u64  tried = a_crash.access ? hex(a_crash.access->second) : 0;
 	if (a_crash.thrower) {
-		string said;
+		string said = strip(re(R"((?m)^\s*Info: (.+)$)").search(section(a_crash.text, "C++ EXCEPTION"))[1]);
 		for (const auto& raw : a_crash.reg_values() + a_crash.stack_values()) {
 			said = said.empty() ? re(R"re((?i)\(char\*\) "(?=[^"]* )([^"]*(?:error|exception|fail|invalid|cannot|violation)[^"]*))re").search(raw->rest)[1] : said;
 		}
@@ -761,6 +773,10 @@ static string fault(const Crash& a_crash, const Trace& a_trace)
 	}
 	if (is_allocator(*a_crash.module)) {
 		return "The crash is in the memory allocator " + place + ", which is rarely at fault itself: it was given a bad pointer, or its records were damaged earlier by code that wrote past the end of its memory.";
+	}
+	if (a_crash.exception == "EXCEPTION_ILLEGAL_INSTRUCTION" && re(R"([xyz]mm\d|^(popcnt|crc32|[tl]zcnt|bzhi|pext|pdep|andn|mulx|s[ah][lr]x)\b)").search(a_crash.insn)) {
+		return Place_ + " used an instruction this computer's processor does not have (" + e(split(a_crash.insn, " ")[0]) +
+		       "). It was built for newer processors: look for a version for older ones, often named after what it needs (SSE, AVX, AVX2, AVX512).";
 	}
 	auto [it, role, value] = operand(a_crash, a_trace);
 	const auto stop = stopped(*a_crash.exception);

@@ -8,7 +8,7 @@ import html
 import re
 import struct
 
-import crashexplain as c
+import leancrashhelper as c
 import gamenames
 import narrate
 import plugins
@@ -204,7 +204,7 @@ def write_short(path, crash):
         with open(path, "w", encoding="utf-8") as f:
             f.write(f"<!doctype html><meta charset=utf-8><title>Skyrim crash explained</title><style>{CSS}</style>"
                     f"<h1>Skyrim crash explained</h1><p class=muted>Skyrim {html.escape(crash.version or '')}. Built from a "
-                    f"Crash Logger SSE log by CrashExplain.</p>{verdict_html(*told)}")
+                    f"Crash Logger SSE log by LEANCrashHelper.</p>{verdict_html(*told)}")
     return untag(narrate.short(*told))
 
 
@@ -254,7 +254,7 @@ def write(path, crash, frames, at_fault, items, data=None):
     out = [f"<!doctype html><meta charset=utf-8><title>Skyrim crash explained</title><style>{CSS}</style>",
            "<h1>Skyrim crash explained</h1>",
            f'<p class=muted>{e(crash.exception or "")} in Skyrim {"VR" if crash.game == "SkyrimVR.exe" else "SE"} {e(crash.version or "")}. '
-           "Built from a Crash Logger SSE log by CrashExplain.</p>"]
+           "Built from a Crash Logger SSE log by LEANCrashHelper.</p>"]
     told = narrate.tell(crash, items, frames, names)
     out.append(verdict_html(*told))
 
@@ -309,7 +309,7 @@ def write(path, crash, frames, at_fault, items, data=None):
             dlls.append(mod)
     for mod, off, n, kind, into in getattr(crash, "hooks", []):
         out.append(f"<p>At the crash, <b>{e(into)}</b> had changed the game's code at {e(mod)}+{off:X} on the call stack "
-                   f"into a {n}-byte {e(kind)} into itself (recorded by CrashExplainHooks).</p>")
+                   f"into a {n}-byte {e(kind)} into itself (recorded by the LEANCrashHelper plugin).</p>")
     out.append("<p>SKSE plugins and other DLLs on the call stack: " + (", ".join(f"<b>{e(d)}</b>" for d in dlls) or "none") + ".</p>")
     on_path = [s["raw"] for p in paths.values() for s in p[0] if s["raw"]]
     editors = list(dict.fromkeys(x for raw in on_path for x in (record_plugins(raw) or (None, None, []))[2]))

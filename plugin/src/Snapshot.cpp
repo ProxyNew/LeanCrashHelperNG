@@ -1,4 +1,4 @@
-// At a crash, saves the memory CrashExplain needs to follow the bad value with real values: what the registers, the
+// At a crash, saves the memory LEANCrashHelper needs to follow the bad value with real values: what the registers, the
 // stack and the globals used by the code on the call stack point to, level by level outwards until the buffer is full;
 // which addresses exist at all; and the other threads' registers and innermost stack. It only reads. Everything is
 // copied with ReadProcessMemory, which fails instead of faulting when memory goes away meanwhile.

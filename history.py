@@ -13,7 +13,7 @@ import sys
 from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I leaves the script's folder off the path
-from crashexplain import Crash, section  # noqa: E402
+from leancrashhelper import Crash, section  # noqa: E402
 
 
 def when(path, text):

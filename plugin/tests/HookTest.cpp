@@ -81,14 +81,14 @@ int main()
 	GetModuleFileNameA(nullptr, dir, MAX_PATH);
 	*(strrchr(dir, '\\') + 1) = 0;
 	char out[MAX_PATH];
-	snprintf(out, sizeof out, "%sCrashExplain-hooks.txt", dir);
+	snprintf(out, sizeof out, "%sLEANCrashHelper-hooks.txt", dir);
 	DeleteFileA(out);
 	g_into = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetVersion"));
 	wchar_t wout[MAX_PATH];
 	MultiByteToWideChar(CP_ACP, 0, out, -1, wout, MAX_PATH);
 	hooks::Setup(wout);
 	wchar_t wmemory[MAX_PATH];
-	swprintf_s(wmemory, L"%.*sCrashExplain-memory.bin", static_cast<int>(wcsrchr(wout, L'\\') + 1 - wout), wout);
+	swprintf_s(wmemory, L"%.*sLEANCrashHelper-memory.bin", static_cast<int>(wcsrchr(wout, L'\\') + 1 - wout), wout);
 	DeleteFileW(wmemory);
 	snapshot::Setup(wmemory);
 	char* text2 = static_cast<char*>(malloc(4096));

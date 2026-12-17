@@ -11,7 +11,7 @@ import re
 import struct
 from collections import namedtuple
 
-import crashexplain as c
+import leancrashhelper as c
 import gamenames
 
 e = html.escape
@@ -308,7 +308,7 @@ def suspects(crash, frames, items, names):
         add("direct", "dll", crash.module, "was running when it crashed" + (f", in {e(where)}" if where else ""), dll_steps(crash, crash.module))
     for mod, off, n, _, into in getattr(crash, "hooks", []):
         if mod == crash.module and off <= crash.offset < off + n:
-            add("direct", "dll", into, "changed the game code that crashed (recorded by CrashExplainHooks)", dll_steps(crash, into))
+            add("direct", "dll", into, "changed the game code that crashed (recorded by the LEANCrashHelper plugin)", dll_steps(crash, into))
     # the DLL the innermost run of game (or system) code was called from; the kernel says whether the bad value came in there
     k = next((i for i, f in enumerate(probable) if is_mod(f[2], crash) and f[2] != crash.module), None)
     reach = 3  # how many frames out still counts as near; all of a crashing mod's own
@@ -553,7 +553,7 @@ def tell(crash, items, frames, names):
     steps = list(dict.fromkeys(x for s in lead for x in (s.steps if s.strength == "direct" else s.steps[-1:])))[:6]
     if getattr(crash, "patched", None) and not any(s.strength == "direct" for s in who):
         steps = [f"Check that every SKSE plugin is the build for Skyrim {crash.version}, starting with any you added or updated last. Installing "
-                 "CrashExplainHooks names the DLL at the next crash."] + steps
+                 "the LEANCrashHelper plugin names the DLL at the next crash."] + steps
     area = gamenames.system([names.function(f["f"], f["id"]) for f in frames]) if names else None
     if not steps:
         far = [s for s in who if s.strength == "far"]

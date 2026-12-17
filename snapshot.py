@@ -1,4 +1,4 @@
-"""The memory CrashExplainHooks saved at the crash (plugin/src/Snapshot.cpp, CrashExplain-memory.bin beside the log).
+"""The memory the plugin saved at the crash (plugin/src/Snapshot.cpp, LEANCrashHelper-memory.bin beside the log).
 
 It gives the kernel's terms real values: the kernel says which places the failing value went through, this says what each
 of them held. It also picks the source that fits where the kernel prints several, finds the entry behind "+?", names an
@@ -16,7 +16,7 @@ class Snapshot:
     def __init__(self, data):
         self.blocks, self.maps, self.threads = {}, [], {}
         if data[:8] != b"CXSNAP1\0":
-            raise ValueError("not a CrashExplain memory snapshot")
+            raise ValueError("not a LEANCrashHelper memory snapshot")
         at = 8
         while at + 16 <= len(data):
             tag, size, value = struct.unpack_from("<4sIQ", data, at)

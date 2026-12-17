@@ -1,8 +1,8 @@
 """Explain a Crash Logger SSE log of Skyrim SE 1.6.1170 with the EffectMap kernel.
 
-    python -I crashexplain.py <crash log> [--exe <unpacked SkyrimSE.exe>]
+    python -I leancrashhelper.py <crash log> [--exe <unpacked SkyrimSE.exe>]
 
-The exe defaults to the environment variable CRASHEXPLAIN_EXE. The kernel (kernel/, built with cargo) works out what
+The exe defaults to the environment variable LEANCRASHHELPER_EXE. The kernel (kernel/, built with cargo) works out what
 every register held at the faulting instruction and at each call of the call stack, in terms of the function's own
 arguments; this tool joins those statements frame by frame into a path from the bad value back to where it came from,
 and puts the live values and types from the log beside them.
@@ -381,7 +381,7 @@ def explain(crash, exes, html=None, data=None):
         return from_log(crash, html, f"Not explained: the log is from Skyrim {crash.version}; the kernel's data is for {', '.join(VERSIONS)}.")
     exe_path = pick_exe(crash.version, exes)
     if exe_path is None:
-        return [f"Not explained: none of the executables given (--exe or CRASHEXPLAIN_EXE) is the unpacked "
+        return [f"Not explained: none of the executables given (--exe or LEANCRASHHELPER_EXE) is the unpacked "
                 f"{crash.game} {crash.version}."]
     fs = functions(crash.version)
     first = next((k for k, fr in enumerate(crash.frames) if fr[1] and fr[2] == crash.game), None)
@@ -555,20 +555,20 @@ def chain(v, live_of):
 
 
 def memory_beside(log_path, crash):
-    """The memory CrashExplainHooks saved at this crash (snapshot.py), or None."""
+    """The memory the plugin saved at this crash (snapshot.py), or None."""
     import snapshot
     try:
-        found = snapshot.Snapshot(open(os.path.join(os.path.dirname(os.path.abspath(log_path)), "CrashExplain-memory.bin"), "rb").read())
+        found = snapshot.Snapshot(open(os.path.join(os.path.dirname(os.path.abspath(log_path)), "LEANCrashHelper-memory.bin"), "rb").read())
         return found if found.fits(crash) else None
     except (OSError, ValueError, AttributeError):
         return None
 
 
 def hooks_beside(log_path, crash):
-    """The hooks CrashExplainHooks (plugin/) found on the call stack at this crash, when its report beside the log is
+    """The hooks the plugin (plugin/) found on the call stack at this crash, when its report beside the log is
     for the same fault -> [(module, offset, length, kind, the module it leads to)]."""
     try:
-        text = open(os.path.join(os.path.dirname(os.path.abspath(log_path)), "CrashExplain-hooks.txt"), encoding="utf-8").read()
+        text = open(os.path.join(os.path.dirname(os.path.abspath(log_path)), "LEANCrashHelper-hooks.txt"), encoding="utf-8").read()
     except OSError:
         return []
     m = re.search(r"^exception \w+ at (.+)\+([0-9A-F]+)$", text, re.M)
@@ -582,13 +582,13 @@ def main():
     a = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     a.add_argument("log")
     a.add_argument("--exe", action="append", help="an unpacked game executable; give one per version, or list them "
-                   f"in CRASHEXPLAIN_EXE separated by '{os.pathsep}'; the one matching the log's version is used")
+                   f"in LEANCRASHHELPER_EXE separated by '{os.pathsep}'; the one matching the log's version is used")
     a.add_argument("--html", metavar="FILE", help="also write the explanation for a person, in game terms, to an HTML page")
     a.add_argument("--data", metavar="DIR", help="with --html: the game's Data folder, read to find where meshes come from")
     o = a.parse_args()
-    exes = o.exe or [p for p in os.environ.get("CRASHEXPLAIN_EXE", "").split(os.pathsep) if p]
+    exes = o.exe or [p for p in os.environ.get("LEANCRASHHELPER_EXE", "").split(os.pathsep) if p]
     if not exes:
-        sys.exit("give --exe or set CRASHEXPLAIN_EXE to the unpacked game executable")
+        sys.exit("give --exe or set LEANCRASHHELPER_EXE to the unpacked game executable")
     crash = Crash(open(o.log, encoding="utf-8", errors="replace").read())
     crash.hooks = hooks_beside(o.log, crash)
     crash.memory = memory_beside(o.log, crash)

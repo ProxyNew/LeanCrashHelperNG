@@ -1,10 +1,10 @@
-"""The log parser and the path rendering, without the kernel or the game: python -I tests/test_crashexplain.py"""
+"""The log parser and the path rendering, without the kernel or the game: python -I tests/test_leancrashhelper.py"""
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import crashexplain as c  # noqa: E402
+import leancrashhelper as c  # noqa: E402
 import gamenames  # noqa: E402
 import history
 import narrate  # noqa: E402
@@ -62,13 +62,13 @@ class Parse(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             log = os.path.join(d, "crash-1.log")
             put(log, LOG.encode())
-            report_ = ("CrashExplain Hooks 0.1.0\nexception C0000005 at SkyrimSE.exe+7AF954\n"
+            report_ = ("LEANCrashHelper 0.1.0\nexception C0000005 at SkyrimSE.exe+7AF954\n"
                        "hook SkyrimSE.exe+7AF950 5 jmp Some Plugin.dll+1A20 through 7FF64D2B0000\nhook SkyrimSE.exe+7AF440 6 call Other.dll+10\n")
-            put(os.path.join(d, "CrashExplain-hooks.txt"), report_.encode())
+            put(os.path.join(d, "LEANCrashHelper-hooks.txt"), report_.encode())
             x = c.Crash(LOG)
             self.assertEqual(c.hooks_beside(log, x), [("SkyrimSE.exe", 0x7AF950, 5, "jmp", "Some Plugin.dll"),
                                                      ("SkyrimSE.exe", 0x7AF440, 6, "call", "Other.dll")])
-            put(os.path.join(d, "CrashExplain-hooks.txt"), report_.replace("7AF954", "1234").encode())
+            put(os.path.join(d, "LEANCrashHelper-hooks.txt"), report_.replace("7AF954", "1234").encode())
             self.assertEqual(c.hooks_beside(log, x), [])  # a report of another crash
 
     def test_module_name_with_spaces(self):

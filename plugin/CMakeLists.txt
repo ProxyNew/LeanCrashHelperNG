@@ -19,9 +19,9 @@ endif ()
 # -------------- Project Setup -----------------------
 
 if (ENABLE_SKYRIM_VR)
-	set(NAME "CrashExplainHooksVR")
+	set(NAME "LEANCrashHelperVR")
 else()
-	set(NAME "CrashExplainHooks")
+	set(NAME "LEANCrashHelper")
 endif ()
 set(AUTHOR "ProxyNew")
 set(VERSION 0.2.0)
@@ -206,11 +206,11 @@ target_link_options(HookTest PRIVATE /INCREMENTAL:NO)
 # Lays the DLL and PDB out the way the mod is installed, and zips it:
 #   <build dir>/bundle/<BUNDLE_NAME>/SKSE/Plugins/<NAME>.dll and .pdb
 #   <build dir>/../<BUNDLE_NAME>.zip  (`build/` with the presets, shared by every preset: the last build of a version and variant overwrites the zip)
-# BUNDLE_NAME holds the mod name and version, e.g. `CrashExplain Hooks 0.1.0`
+# BUNDLE_NAME holds the mod name and version, e.g. `LEANCrashHelper 0.1.0`
 if (ENABLE_SKYRIM_VR)
-	set(BUNDLE_NAME "CrashExplain Hooks VR ${PROJECT_VERSION}")
+	set(BUNDLE_NAME "LEANCrashHelper VR ${PROJECT_VERSION}")
 else ()
-	set(BUNDLE_NAME "CrashExplain Hooks ${PROJECT_VERSION}")
+	set(BUNDLE_NAME "LEANCrashHelper ${PROJECT_VERSION}")
 endif ()
 
 cmake_path(SET BUNDLE_ZIP NORMALIZE "${CMAKE_CURRENT_BINARY_DIR}/../${BUNDLE_NAME}.zip")

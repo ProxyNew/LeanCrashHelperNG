@@ -1,4 +1,4 @@
-# CrashExplain
+# LEANCrashHelper
 
 Reads a Crash Logger log of Skyrim SE 1.5.97, 1.6.640, 1.6.1170, 1.6.1179 (GOG) or 1.7.104, or of Skyrim VR 1.4.15,
 and says what went wrong, where the bad value came from, what it points to and what to do about it, read from the game's code by the EffectMap kernel: for
@@ -19,7 +19,7 @@ Version 0.9.0.
 ## Use
 
 ```
-python -I crashexplain.py <crash log> --exe <unpacked game executable> [--html <page.html> [--data <Skyrim>\Data]]
+python -I leancrashhelper.py <crash log> --exe <unpacked game executable> [--html <page.html> [--data <Skyrim>\Data]]
 ```
 
 `--html` also writes the explanation for a person as one page, in the game's and a modder's terms: a one-line verdict
@@ -47,7 +47,7 @@ The names need two tables in `cache/`, neither shipped here:
 - `skyrimae.rename`: the Address Library Database's community function names (no stated licence), downloaded on the
   first `--html` run.
 
-`--exe` may be given once per version, or left out when `CRASHEXPLAIN_EXE` lists the executables (separated by `;` on
+`--exe` may be given once per version, or left out when `LEANCRASHHELPER_EXE` lists the executables (separated by `;` on
 Windows); the one whose timestamp and size match the log's version is used. A Steam executable must be the unpacked one
 (it is encrypted on disk; Steamless unpacks it); the GOG one is read as it is. The first log of a version checks that
 whole game once (a few minutes) and keeps every fact in `cache/<version>/`; each log after that takes about a second.
@@ -90,24 +90,24 @@ parts, so a crash nobody has seen before gets an answer too:
 The unit tests feed random values, every form of kernel term and every kind of stop through it. A crash that needs its
 own rule is a gap in one of these translations: fix the translation, never add the crash or a mod's name.
 
-## CrashExplainHooks, the SKSE plugin
+## The SKSE plugin
 
 `plugin/` is an SKSE plugin on CommonLibSSE-NG, one DLL for SE, AE and VR (it reads no game address). At a crash it
 decodes every game function on the call stack (Zydis 4.1.0, MIT, `plugin/extern/zydis`) and writes
-`CrashExplain-hooks.txt` beside Crash Logger's log (in the folder `CrashLogger.ini` names, if it names one): each jmp or call in them that leads out of the game, the module it
-reaches (through a trampoline if there is one) and its length. Vanilla code leaves the game only through its import
-table, so each such line is another DLL's hook. When the report is for the same fault as the log, the page lists the
-hooks, and a crash in changed game code names the DLL whose hook covers it. The handler only writes the file and lets
-Crash Logger run as before.
+`LEANCrashHelper-hooks.txt` beside Crash Logger's log (in the folder `CrashLogger.ini` names, if it names one): each jmp
+or call in them that leads out of the game, the module it reaches (through a trampoline if there is one) and its length.
+Vanilla code leaves the game only through its import table, so each such line is another DLL's hook. When the report is
+for the same fault as the log, the page lists the hooks, and a crash in changed game code names the DLL whose hook
+covers it. The handler only writes the file and lets Crash Logger run as before.
 
-It also saves `CrashExplain-memory.bin` there, once per crash address: what the registers, the stack and the game globals
+It also saves `LEANCrashHelper-memory.bin` there, once per crash address: what the registers, the stack and the game globals
 used on the call stack point to, followed outwards level by level (at most 16 MB), which addresses exist, and the other
 threads' registers and innermost stack. `snapshot.py` reads it when its registers equal the log's, and the kernel's terms
 then get real values: each place on the path shows what it held, several possible sources become the one that fits, an
 object is named from its own function table, and the verdict says whether the bad address exists, whether the place
 changed after it was read, and whether another thread held the same object. It shows the memory at the crash, not who
 damaged it earlier. The file can hold text from the game such as folder and character names, and it stays on the
-player's computer: CrashExplain sends nothing, so whoever shares a log decides whether to add it.
+player's computer: LEANCrashHelper sends nothing, so whoever shares a log decides whether to add it.
 
 The plugin is set up like [OpenPapyrus](https://github.com/Nightfallstorm/OpenPapyrus): it builds
 [CommonLibSSE-NG](https://github.com/alandtse/CommonLibVR/tree/ng) (the `ng` branch, with its submodules) from source and
@@ -119,8 +119,8 @@ cmake --preset build-relwithdebinfo-windows-msvc-flatrim
 cmake --build --preset relwithdebinfo-windows-msvc-flatrim
 ```
 
-`cmake --list-presets` shows the others (VR, debug, clang-cl). Every build writes `build/CrashExplain Hooks X.Y.Z.zip`
-(`SKSE/Plugins/CrashExplainHooks.dll` and `.pdb`; the VR build `CrashExplain Hooks VR X.Y.Z`). `HookTest.exe` in the
+`cmake --list-presets` shows the others (VR, debug, clang-cl). Every build writes `build/LEANCrashHelper X.Y.Z.zip`
+(`SKSE/Plugins/LEANCrashHelper.dll` and `.pdb`; the VR build `LEANCrashHelper VR X.Y.Z`). `HookTest.exe` in the
 build folder stands in for the game: it hooks two of its own functions the way plugins do, crashes inside them and
 checks the report names both and where they lead. After adding or removing a source file, run `python ProjectGen.py`.
 
@@ -139,7 +139,7 @@ function starts.
 
 ## Known limits
 
-- CrashExplainHooks sees only hooks that branch out of the game, in game functions on the call stack; changed bytes
+- The plugin sees only hooks that branch out of the game, in game functions on the call stack; changed bytes
   of another kind, vtable swaps and hooks elsewhere are not listed. An exception that some code handles over and over
   rewrites the report (once per address per two seconds), so a handled exception right before the crash can replace it.
 - Only the six versions above; a log of another is refused, and so is one whose unpacked executable is not given.
@@ -157,7 +157,7 @@ function starts.
 - Field names cover the classes CommonLibSSE-NG lays out; a field it does not name shows by offset. Both name sources
   are community reverse engineering and can be wrong.
 - Only the game's own code is traced. The trace ends at the first DLL on the call stack, and also where the game's own
-  call leads to another function than the next one on the stack, or CrashExplainHooks saw a hook on that call: a DLL may
+  call leads to another function than the next one on the stack, or the plugin saw a hook on that call: a DLL may
   have changed the values in between. A hook behind a call through a pointer shows only when its DLL is on the stack.
 - A log often does not show who damaged the memory. The verdict then names only the part of the game and what to test first.
 - A DLL that handed the game a value may only have passed it on (a hook that calls the game's own function).

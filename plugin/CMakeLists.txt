@@ -18,11 +18,7 @@ endif ()
 
 # -------------- Project Setup -----------------------
 
-if (ENABLE_SKYRIM_VR)
-	set(NAME "LEANCrashHelperVR")
-else()
-	set(NAME "LEANCrashHelper")
-endif ()
+set(NAME "LEANCrashHelper")
 set(AUTHOR "ProxyNew")
 set(VERSION 0.10.0)
 
@@ -91,6 +87,8 @@ source_group(
 		${headers}
 		${sources}
 )
+
+set_source_files_properties(src/Hooks.cpp PROPERTIES COMPILE_DEFINITIONS PLUGIN_VERSION="${PROJECT_VERSION}")
 
 # ---- Create DLL ----
 

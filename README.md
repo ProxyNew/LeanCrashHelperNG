@@ -121,11 +121,11 @@ takes its packages from [vcpkg](https://github.com/microsoft/vcpkg). Copy `plugi
 `plugin/local-env.cmake` and fill in both paths, then from an *x64 Native Tools Command Prompt* in `plugin/`:
 
 ```
-cmake --preset build-relwithdebinfo-windows-msvc-flatrim
-cmake --build --preset relwithdebinfo-windows-msvc-flatrim
+cmake --preset build-relwithdebinfo-windows-msvc
+cmake --build --preset relwithdebinfo-windows-msvc
 ```
 
-`cmake --list-presets` shows the others (VR, debug, clang-cl). The build folder then holds the plugin, the reader
+`cmake --list-presets` shows the others (debug, clang-cl). The build folder then holds the plugin, the reader
 (`plugin/reader/`: `LEANCrashHelper.exe` and, for work on it, `Explain.exe`; PCRE2 and liblzma, no CommonLib) and
 `HookTest.exe`. `HookTest.exe` in the
 build folder stands in for the game: it hooks two of its own functions the way plugins do, crashes inside them and

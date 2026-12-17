@@ -59,7 +59,7 @@ def main():
         shutil.rmtree(folder, ignore_errors=True)
     plugins = os.path.join(mod, "SKSE", "Plugins")
     os.makedirs(plugins)
-    shutil.copy(glob.glob(os.path.join(glob.escape(made), "LEANCrashHelper*.dll"))[0], plugins)
+    shutil.copy(os.path.join(made, "LEANCrashHelper.dll"), plugins)
     shutil.copy(os.path.join(HERE, "plugin", "LEANCrashHelper.ini"), plugins)
     reader = os.path.join(manual, "LEANCrashHelper")
     os.makedirs(reader)

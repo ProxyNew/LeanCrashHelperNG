@@ -47,7 +47,7 @@ struct Crash
 	Stack                               stack;
 	std::vector<Hook>                   hooks;
 	std::shared_ptr<Memory>             memory;  // when the plugin saved it
-	bool                                patched = false, in_data = false;
+	bool                                patched = false, in_data = false, gave_up = false;  // gave_up: the thrower stopped at a breakpoint built into it
 	Operands                            operands;
 	string                              unanswered;  // why the kernel has no answer
 

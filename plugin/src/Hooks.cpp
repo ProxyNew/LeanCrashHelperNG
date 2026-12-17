@@ -16,7 +16,7 @@
 
 namespace
 {
-	constexpr const char* kName = "LEANCrashHelper 0.2.0";
+	constexpr const char* kName = "LEANCrashHelper " PLUGIN_VERSION;
 	uintptr_t             g_base, g_end, g_iat, g_iatEnd;  // the game image and its import address table
 	wchar_t               g_out[MAX_PATH];
 	ZydisDecoder          g_dec;

@@ -74,6 +74,11 @@ static Kind kind(u64 v, const Crash& a_crash)
 	if (a_crash.in_image(v)) {
 		return { "image", "a fixed part of the game's own program, which is read-only", "The code was handed a built-in object where it needs one it can change" };
 	}
+	for (const auto& raw : a_crash.reg_values() + a_crash.stack_values()) {  // the log names the DLL an address lies in
+		if (const auto in = raw->v == v ? re(R"(-> (\S.*?\.(?i:dll|exe))\+)").search(raw->rest) : Match(); in) {
+			return { "image", "a fixed part of " + in[1] + ", not an object", "The object was probably damaged or already deleted, or the code read the wrong place" };
+		}
+	}
 	const auto fill = [](uint32_t x) { return x == 0xDDDDDDDD || x == 0xFEEEFEEE || x == 0xCDCDCDCD || x == 0xBAADF00D || x == 0xDEADBEEF; };
 	if (fill(hi) || fill(lo)) {
 		return { "freed", "a fill pattern that marks freed or never-set memory", "The object was already deleted, or never set up" };
@@ -513,15 +518,19 @@ static std::vector<Suspect> suspects(const Crash& a_crash, const Trace& a_trace)
 	if (const size_t k = first([&](auto& f) { return is_mod(f.module, a_crash) && f.module != module; }); k < probable.size()) {
 		const auto& dll = probable[k].module;
 		const bool  gave = std::any_of(a_trace.items.begin(), a_trace.items.end(), [&](auto& it) { return it.role != "argument" && handed(a_crash, a_trace, it) == dll; });
-		if (gave || k <= reach) {
+		const bool own_thread = std::none_of(probable.begin() + k, probable.end(), [&](auto& f) { return f.module == a_crash.game; });  // nothing of the game called it
+		if (gave || k <= reach || own_thread) {
 			add(gave ? "direct" : "near", "dll", dll,
 				(gave ? "gave the game the value that failed, or passed it on" : in_mod(a_crash) ? "called <b>" + e(module) + "</b>, which crashed" : "called the code that crashed") +
 					source(a_crash, probable[k].index),
 				dll_steps(a_crash, dll));
 		}
 	}
-	if (is_driver(module)) {
-		add("direct", "driver", module, "is the graphics or VR driver, and was running when it crashed",
+	if (re("(?i)^(openvr_api|vrclient)").match(a_crash.thrower.value_or(module))) {
+		add("direct", "driver", a_crash.thrower.value_or(module), "connects the game to the headset, and was running when it crashed",
+			{ "Check that the headset is connected and its program runs, and update SteamVR; if you replaced <b>openvr_api.dll</b> (OpenComposite does), update that or put the original back." });
+	} else if (is_driver(module)) {
+		add("direct", "driver", module, "is the graphics driver, and was running when it crashed",
 			{ "Update or cleanly reinstall the graphics driver, and turn off overlays, ReShade, upscalers and frame generation to test." });
 	}
 	Strs functions;
@@ -562,7 +571,7 @@ static std::vector<Suspect> suspects(const Crash& a_crash, const Trace& a_trace)
 		save = is_save(f) && length(f) > length(save) ? f : save;
 	}
 	if (!save.empty()) {
-		add("near", "file", save, running("Save|LoadGame") ? "is the save the game was loading or writing" : "is a save whose name was still in memory, so it may have been loaded or written before the crash",
+		add("near", "file", save, running("Save|LoadGame") ? "is the save the game was loading or writing" : "is a save whose name was still in memory, whatever the game did with it",
 			file_steps(save));
 	}
 	auto names = files(near_values);
@@ -711,9 +720,10 @@ static string fault(const Crash& a_crash, const Trace& a_trace)
 	if (a_crash.thrower) {
 		string said;
 		for (const auto& raw : a_crash.reg_values() + a_crash.stack_values()) {
-			said = said.empty() ? re(R"re((?i)\(char\*\) "(?=[^"]* )([^"]*(?:error|exception|fail|invalid|cannot|violation)[^"]*)")re").search(raw->rest)[1] : said;
+			said = said.empty() ? re(R"re((?i)\(char\*\) "(?=[^"]* )([^"]*(?:error|exception|fail|invalid|cannot|violation)[^"]*))re").search(raw->rest)[1] : said;
 		}
-		return "<b>" + e(*a_crash.thrower) + "</b> reported an error (a C++ exception) that nothing handled, so the game closed." +
+		return (*a_crash.thrower == a_crash.game ? "The game" : "<b>" + e(*a_crash.thrower) + "</b>") +
+		       (a_crash.gave_up ? " ran into a breakpoint, which programs have built in to stop when they cannot go on." : " reported an error (a C++ exception) that nothing handled, so the game closed.") +
 		       (said.empty() ? "" : " An error text in memory at the crash: <q>" + e(first_chars(said, 200)) + "</q>.");
 	}
 	if (a_crash.patched) {

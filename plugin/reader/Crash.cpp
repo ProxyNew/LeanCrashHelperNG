@@ -115,6 +115,11 @@ Crash::Crash(const string& a_text) :
 	if (!stop.has(1) && probable.size() > 2 && lower(probable[0].module) == "kernelbase.dll" && lower(probable[1].module).starts_with("vcruntime") && !thrower) {
 		thrower = probable[2].module;  // an older log without the code: RaiseException, called by the C++ throw
 	}
+	if (exception == "EXCEPTION_BREAKPOINT" && module && module != game) {  // DebugBreak is Windows' own, so the caller is meant
+		const auto caller = std::find_if(probable.begin(), probable.end(), [](auto& f) { return !re("(?i)^(kernelbase|kernel32|ntdll|ucrtbase\\w*)\\.dll$").match(f.module); });
+		thrower = caller == probable.end() ? module : caller->module;
+		gave_up = true;
+	}
 	for (const auto& [name, raw] : entries(section(text, "REGISTERS"), "([A-Z0-9]{2,3})")) {
 		const auto at = std::find_if(regs.begin(), regs.end(), [&](auto& r) { return r.first == lower(name); });
 		if (at == regs.end()) {

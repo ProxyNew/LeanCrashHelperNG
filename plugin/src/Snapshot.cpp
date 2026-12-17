@@ -135,9 +135,9 @@ namespace snapshot
 		const size_t    roots = g_nRoots;
 		const uintptr_t fault = reinterpret_cast<uintptr_t>(e->ExceptionRecord->ExceptionAddress);
 		g_nRoots = 0;
-		if (g_nDone == std::size(g_done) || std::find(g_done, g_done + g_nDone, fault) != g_done + g_nDone)
+		if (std::find(std::begin(g_done), std::end(g_done), fault) != std::end(g_done))
 			return;  // an error some code handles again and again costs one snapshot
-		g_done[g_nDone++] = fault;
+		g_done[g_nDone++ % std::size(g_done)] = fault;
 		g_w = static_cast<Work*>(VirtualAlloc(nullptr, sizeof(Work), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
 		if (!g_w)
 			return;

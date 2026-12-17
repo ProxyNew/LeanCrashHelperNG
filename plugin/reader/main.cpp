@@ -94,6 +94,9 @@ static string explain(const File& a_log)
 	try {
 		auto page = a_log;
 		page.replace_extension(".html");
+		if (std::filesystem::exists(page) && !has(log_text(page), "<title>Skyrim crash explained")) {
+			return "The page goes beside the log as " + utf8(page.filename()) + ", but another file has that name. Move it away first.";
+		}
 		const auto said = explain_file(a_log, page, module_folder() / "LEANCrashHelper.data");
 		if (said.size() == 1) {  // only the reason why there is nothing to explain
 			return said[0];

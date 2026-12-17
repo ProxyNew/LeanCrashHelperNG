@@ -202,6 +202,7 @@ struct Record  // a record or model under a live value
 	string base_id;
 	Strs   base_chain;
 	string mesh;
+	bool   brief = false;  // told on one line: its plugin is one that has the record, not always the last
 	bool   deleted = false, broken = false;  // broken: a placed object whose base object is missing
 };
 
@@ -261,9 +262,18 @@ static optional<Record> record(const RawP& a_raw)
 		}
 		return out;
 	};
+	const auto form_id = [&](const Strs& a_lines) {
+		const auto id = get("FormID", a_lines);
+		return re("0x[0-9A-Fa-f]{1,8}").full(id) ? id : "";
+	};
 	Record out;
-	out.id = get("FormID", d);
+	out.id = form_id(d);
 	out.mesh = re(R"re((?i)File: "([^"]+\.nif)")re").search(join(a_raw->detail, "\n"))[1];
+	const auto brief = re(R"re(^\(\w+\*\)(?: "([^"]*)")? \[(0x[0-9A-Fa-f]{1,8})\] \("([^"]+)"\))re").match(a_raw->rest);
+	if (out.id.empty() && brief) {
+		out.id = brief[2];
+		out.name = brief[1];
+	}
 	if (out.id.empty() ? out.mesh.empty() : hex(out.id) == 0x7 || hex(out.id) == 0x14) {  // the player is on every stack
 		return {};
 	}
@@ -272,7 +282,11 @@ static optional<Record> record(const RawP& a_raw)
 		out.name = out.name.empty() ? name : out.name;
 	}
 	out.chain = plugins(d);
-	out.base_id = get("FormID", base);
+	if (out.chain.empty() && brief) {
+		out.chain = { brief[3] };
+		out.brief = true;
+	}
+	out.base_id = form_id(base);
 	out.base_chain = out.base_id.empty() ? Strs() : plugins(base);
 	out.deleted = std::any_of(d.begin(), d.end(), [](auto& x) { return x.starts_with("Flags:") && has(x, "kDeleted"); });
 	out.broken = out.type == "TESObjectREFR" && no_base;
@@ -347,7 +361,7 @@ static Strs record_steps(const Record& r)
 	if (!r.id.empty() && !lower(r.id).starts_with("0xff")) {  // a temporary object gets another ID each time
 		if (by_mod(r.chain)) {
 			out.push_back("Open " + r.id + " in xEdit and compare the version from <b>" + e(r.chain.back()) +
-						  "</b>, the one the game uses, with the others. Update that plugin, or turn it off on a copy of the save to test.");
+						  "</b>" + (r.brief ? "" : ", the one the game uses,") + " with the others. Update that plugin, or turn it off on a copy of the save to test.");
 		}
 		if (r.type == "TESObjectREFR" || r.type == "Character" || r.type == "Actor") {
 			out.push_back("To test whether this object is the trigger: before the crash happens, open the console, type <code>prid " + r.id.substr(2) +
@@ -364,7 +378,7 @@ static string describe(const Record& r)
 {
 	return (!r.type.empty() ? a(named(r.type)) : !r.mesh.empty() ? "a model" : "an object") + (r.name.empty() ? "" : " \"" + e(r.name) + "\"") +
 	       (r.deleted ? " that was already marked as deleted" : "") +
-	       (r.id.empty() ? "" : " (" + r.id + (r.chain.empty() ? "" : ", as " + e(r.chain.back()) + " sets it up") + ")") +
+	       (r.id.empty() ? "" : " (" + r.id + (r.chain.empty() ? "" : r.brief ? ", in " + e(r.chain.back()) : ", as " + e(r.chain.back()) + " sets it up") + ")") +
 	       (by_mod(r.base_chain) ? ", made from " + r.base_id + ", as " + e(r.base_chain.back()) + " sets it up" : "") +
 	       (r.mesh.empty() ? "" : ", with the model " + e(r.mesh));
 }
@@ -577,7 +591,7 @@ static std::vector<Suspect> suspects(const Crash& a_crash, const Trace& a_trace)
 	auto names = files(near_values);
 	std::erase_if(names, is_save);
 	for (size_t i = 0; i < std::min<size_t>(2, names.size()); i++) {
-		add("near", "file", names[i], "is a file the code that crashed was holding the name of", file_steps(names[i]));
+		add("near", "file", names[i], "is a file whose name the functions that crashed, or the ones that called them, had in memory", file_steps(names[i]));
 	}
 	std::vector<std::pair<Record, bool>> held;  // and whether a register held it
 	for (size_t i = 0; i < near_values.size(); i++) {
@@ -736,8 +750,11 @@ static string fault(const Crash& a_crash, const Trace& a_trace)
 		return "The game was running code that belongs to none of its files or DLLs, which a mod or tool made while the game ran (a hook, for example), and that code tried to " +
 		       e(a_crash.access->first) + " memory that is not there.";
 	}
-	if (!a_crash.module || a_crash.in_data || a_crash.insn.starts_with("int3")) {
-		const auto what = !a_crash.module ? kind(a_crash.offset, a_crash).what : a_crash.in_data ? "its own data, not code" : "the empty space between two of its functions";
+	if (a_crash.module && !a_crash.in_data && a_crash.insn.starts_with("int3")) {
+		return Place_ + " ran into a breakpoint instruction. Either a damaged function pointer led it into the filler between two functions, or the code stops itself there because it cannot go on; the log does not tell which.";
+	}
+	if (!a_crash.module || a_crash.in_data) {
+		const auto what = !a_crash.module ? kind(a_crash.offset, a_crash).what : "its own data, not code";
 		const auto by = a_trace.function(0);
 		return "The game tried to run code where there is none" + (by.empty() ? "" : ", called from " + by) + ": a function pointer led to " + e(what) +
 		       ". An object's function table was damaged, or the object is gone.";

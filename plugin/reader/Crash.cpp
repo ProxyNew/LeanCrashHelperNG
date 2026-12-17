@@ -133,6 +133,11 @@ Crash::Crash(const string& a_text) :
 	}
 	const auto& logger = re(R"((?i)^(crashlogger\w*|trainwreck)\.dll$)");
 	if (!frames.empty() && logger.match(frames[0].module)) {  // the logger lost the crash and lists its own work on it
+		// other crash handlers may have called it: all that ran since Windows (ntdll) reported the crash goes
+		const auto in_ntdll = [](auto& f) { return lower(f.module) == "ntdll.dll"; };
+		if (const auto reported = std::find_if(frames.begin(), frames.end(), in_ntdll); reported != frames.end()) {
+			frames.erase(frames.begin(), std::find_if_not(reported, frames.end(), in_ntdll));
+		}
 		std::erase_if(frames, [&](auto& f) { return logger.match(f.module) || re(R"((?i)(kernelbase|kernel32|ntdll)\.dll$)").match(f.module); });
 		const auto m = stack.contains(0) ? re(R"(\(void\* -> (\S.*?\.(?i:dll|exe))\+([0-9A-Fa-f]+))").match(stack[0]->rest) : Match();
 		if (m && !module) {  // a call to a bad address leaves the caller's return address on top of the stack

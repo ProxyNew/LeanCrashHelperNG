@@ -82,12 +82,26 @@ class Reader(unittest.TestCase):
                 log = LOG.replace("EXCEPTION_ACCESS_VIOLATION", exception).replace("SkyrimSE.exe+0001003", module + "+0001003")
                 self.assertIn("What to do: 1.", self.explain(log), (exception, module))
 
+    def test_a_record_told_on_one_line(self):
+        out = self.explain(LOG.replace("(Script*)\n\t\tFormID: 0xFF000F64", '(TESQuest*) "Home" [0x0B02D268] ("My Mod.esp")\n\t\tFlags: 0x00000009'))
+        self.assertIn("0x0B02D268, in My Mod.esp", out)
+
+    def test_other_crash_handlers_are_not_the_caller(self):
+        frames = "".join(f"\t[ {i}][P] 0x7FFC00001000   {m}+0001000\n" for i, m in enumerate(
+            ("CrashLogger.dll", "Handler.dll", "KERNELBASE.dll", "ntdll.dll", "ntdll.dll", "Guilty.dll", "KERNEL32.DLL", "ntdll.dll")))
+        start, end = LOG.index("\t[ 0][P]"), LOG.index("\nREGISTERS")
+        out = self.explain(LOG[:start] + frames + LOG[end:])
+        self.assertNotIn("Handler.dll", out)
+        self.assertIn("Guilty.dll", out)
+
     def test_a_file_that_is_no_crash_log_is_refused(self):
         self.assertTrue(self.explain("hello\n").startswith("Not explained"))
 
     def test_the_page_escapes_the_logs_text(self):
         page = self.explain(LOG.replace("(Script*)", '(char*) "<script>x.nif"'), page=True)
         self.assertNotIn("<script>x", page)
+        page = self.explain(LOG.replace("0xFF000F64", "0xFF000F64<img src=x>").replace("[rcx+0x14]", "[rdi+0x14]"), page=True)
+        self.assertNotIn("<img", page)
 
 
 if __name__ == "__main__":

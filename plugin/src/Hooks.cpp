@@ -24,6 +24,7 @@ namespace
 	size_t                g_len;
 	uintptr_t             g_scanned[64];
 	int                   g_nScanned, g_hooks;
+	volatile LONG         g_busy;
 	uintptr_t             g_lastAt;
 	ULONGLONG             g_lastTick;
 	DWORD                 g_lastThread;
@@ -175,12 +176,20 @@ namespace
 		}
 	}
 
-	// Moves c to its caller the way the unwinder does; false when the stack cannot be read.
+	// Moves c to its caller the way the unwinder does; false when the stack cannot be read. A fault in here would reach
+	// Crash Logger's handler before our __except, so on a damaged stack the walk ends first.
 	bool Up(CONTEXT& c)
 	{
+		const auto*             stack = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
+		const auto              onStack = [&](DWORD64 p) { return p >= reinterpret_cast<DWORD64>(stack->StackLimit) && p < reinterpret_cast<DWORD64>(stack->StackBase); };
 		DWORD64                 image = 0, frameBase = 0;
 		const RUNTIME_FUNCTION* rf = RtlLookupFunctionEntry(c.Rip, &image, nullptr);
+		if (!onStack(c.Rsp))
+			return false;
 		if (rf) {
+			const int frameRegister = reinterpret_cast<const uint8_t*>(image + rf->UnwindData)[3] & 15;
+			if (frameRegister && !onStack((&c.Rax)[frameRegister]))
+				return false;
 			void* data = nullptr;
 			RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, c.Rip, const_cast<RUNTIME_FUNCTION*>(rf), &c, &data, &frameBase, nullptr);
 			return true;
@@ -240,12 +249,32 @@ namespace
 		CloseHandle(f);
 	}
 
+	// Both files. The same address within two seconds is written once, so an exception some code handles again and again
+	// costs little.
+	void Write(const EXCEPTION_POINTERS* e)
+	{
+		const uintptr_t at = reinterpret_cast<uintptr_t>(e->ExceptionRecord->ExceptionAddress);
+		const ULONGLONG tick = GetTickCount64();
+		if (at == g_lastAt && tick - g_lastTick < 2000)
+			return;
+		__try {
+			if (StillHandled(e))
+				return;
+			g_lastAt = at, g_lastTick = tick, g_lastThread = GetCurrentThreadId(), g_lastRecord = e->ExceptionRecord, g_last = *g_lastRecord;
+			Report(e);
+		} __except (EXCEPTION_EXECUTE_HANDLER) {
+		}
+		__try {
+			snapshot::Write(e);
+		} __except (EXCEPTION_EXECUTE_HANDLER) {
+		}
+	}
+
 }  // namespace
 
 namespace hooks
 {
-	// A crash-type exception: write the report, then let every other handler (Crash Logger's) run as before. The same
-	// address within two seconds is written once, so an exception some code handles again and again costs little.
+	// A crash-type exception: write the files, then let every other handler (Crash Logger's) run as before.
 	LONG CALLBACK OnException(EXCEPTION_POINTERS* e)
 	{
 		switch (e->ExceptionRecord->ExceptionCode) {
@@ -257,21 +286,10 @@ namespace hooks
 		default:
 			return EXCEPTION_CONTINUE_SEARCH;
 		}
-		const uintptr_t at = reinterpret_cast<uintptr_t>(e->ExceptionRecord->ExceptionAddress);
-		const ULONGLONG tick = GetTickCount64();
-		if (at == g_lastAt && tick - g_lastTick < 2000)
+		if (InterlockedExchange(&g_busy, 1))  // another thread's crash is being written, or this one is our own fault
 			return EXCEPTION_CONTINUE_SEARCH;
-		__try {
-			if (StillHandled(e))
-				return EXCEPTION_CONTINUE_SEARCH;
-			g_lastAt = at, g_lastTick = tick, g_lastThread = GetCurrentThreadId(), g_lastRecord = e->ExceptionRecord, g_last = *g_lastRecord;
-			Report(e);
-		} __except (EXCEPTION_EXECUTE_HANDLER) {
-		}
-		__try {
-			snapshot::Write(e);
-		} __except (EXCEPTION_EXECUTE_HANDLER) {
-		}
+		Write(e);
+		InterlockedExchange(&g_busy, 0);
 		return EXCEPTION_CONTINUE_SEARCH;
 	}
 

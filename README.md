@@ -94,11 +94,12 @@ own rule is a gap in one of these translations: fix the translation, never add t
 
 `plugin/` is an SKSE plugin on CommonLibSSE-NG, one DLL for SE, AE and VR (it reads no game address). At a crash it
 decodes every game function on the call stack (Zydis 4.1.0, MIT, `plugin/extern/zydis`) and writes
-`LEANCrashHelper-hooks.txt` beside Crash Logger's log (in the folder `CrashLogger.ini` names, if it names one): each jmp
-or call in them that leads out of the game, the module it reaches (through a trampoline if there is one) and its length.
-Vanilla code leaves the game only through its import table, so each such line is another DLL's hook. When the report is
-for the same fault as the log, the page lists the hooks, and a crash in changed game code names the DLL whose hook
-covers it. The handler only writes the file and lets Crash Logger run as before.
+`LEANCrashHelper-hooks.txt` beside Crash Logger's log (a player who gave Crash Logger another folder writes the same one
+in `LEANCrashHelper.ini`): each jmp or call in them that leads out of the game, the module it reaches (through a
+trampoline if there is one) and its length. Vanilla code leaves the game only through its import table, so each such
+line is another DLL's hook. When the report is for the same fault as the log, the page lists the hooks, and a crash in
+changed game code names the DLL whose hook covers it. The handler only writes the file and lets Crash Logger run as
+before.
 
 It also saves `LEANCrashHelper-memory.bin` there, once per crash address: what the registers, the stack and the game globals
 used on the call stack point to, followed outwards level by level (at most 16 MB), which addresses exist, and the other
@@ -120,7 +121,7 @@ cmake --build --preset relwithdebinfo-windows-msvc-flatrim
 ```
 
 `cmake --list-presets` shows the others (VR, debug, clang-cl). Every build writes `build/LEANCrashHelper X.Y.Z.zip`
-(`SKSE/Plugins/LEANCrashHelper.dll` and `.pdb`; the VR build `LEANCrashHelper VR X.Y.Z`). `HookTest.exe` in the
+(`SKSE/Plugins/LEANCrashHelper.dll`, `.ini` and `.pdb`; the VR build `LEANCrashHelper VR X.Y.Z`). `HookTest.exe` in the
 build folder stands in for the game: it hooks two of its own functions the way plugins do, crashes inside them and
 checks the report names both and where they lead. After adding or removing a source file, run `python ProjectGen.py`.
 

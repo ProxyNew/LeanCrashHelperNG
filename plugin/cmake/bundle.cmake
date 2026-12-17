@@ -13,7 +13,7 @@ foreach (_required BUNDLE_DIR BUNDLE_ZIP PLUGIN_DLL)
 endforeach ()
 
 file(REMOVE_RECURSE "${BUNDLE_DIR}")
-file(COPY "${PLUGIN_DLL}" DESTINATION "${BUNDLE_DIR}/SKSE/Plugins")
+file(COPY "${PLUGIN_DLL}" "${CMAKE_CURRENT_LIST_DIR}/../LEANCrashHelper.ini" DESTINATION "${BUNDLE_DIR}/SKSE/Plugins")
 if (NOT "${PLUGIN_PDB}" STREQUAL "")
 	file(COPY "${PLUGIN_PDB}" DESTINATION "${BUNDLE_DIR}/SKSE/Plugins")
 endif ()

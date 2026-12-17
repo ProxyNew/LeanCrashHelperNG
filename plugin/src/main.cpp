@@ -10,12 +10,11 @@ void MessageHandler(SKSE::MessagingInterface::Message* a_message)
 	}
 }
 
-// The folder CrashLogger.ini names, or nothing. Crash Logger writes the file anew at every start with a UTF-8 mark in
-// front, which GetPrivateProfileString takes for part of the first section's name.
-std::filesystem::path CrashLoggerFolder()
+// The folder LEANCrashHelper.ini names, or nothing. Read here because GetPrivateProfileString does not know UTF-8.
+std::filesystem::path Folder()
 {
-	constexpr std::string_view key = "Crashlog Directory";
-	std::ifstream              in("Data/SKSE/Plugins/CrashLogger.ini");
+	constexpr std::string_view key = "Folder";
+	std::ifstream              in("Data/SKSE/Plugins/LEANCrashHelper.ini");
 	for (std::string line; std::getline(in, line);) {
 		const size_t equals = line.find('='), from = line.find_first_not_of(" \t\r", equals + 1), last = line.find_last_not_of(" \t\r");
 		if (line.starts_with(key) && equals != line.npos && from != line.npos) {
@@ -38,10 +37,10 @@ SKSEPluginInfo(
 {
 	SKSE::Init(a_skse, { .log = false });
 
-	// Where Crash Logger writes: the folder its ini names, else Documents\My Games\<game>\SKSE
+	// Where Crash Logger writes: Documents\My Games\<game>\SKSE, or the folder the player set for both
 	auto            dir = logger::log_directory();
 	std::error_code error;
-	if (const auto set = CrashLoggerFolder(); std::filesystem::is_directory(set, error)) {
+	if (const auto set = Folder(); std::filesystem::is_directory(set, error)) {
 		dir = set;
 	}
 	if (!dir) {

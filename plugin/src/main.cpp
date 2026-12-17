@@ -1,5 +1,5 @@
 // CrashExplain Hooks' SKSE entry: sets up the scan (Hooks.cpp) and adds its crash handler once every plugin has loaded
-#include "Hooks.h"
+#include "Snapshot.h"
 #include "Version.h"
 
 void MessageHandler(SKSE::MessagingInterface::Message* a_message)
@@ -21,11 +21,18 @@ SKSEPluginInfo(
 {
 	SKSE::Init(a_skse, { .log = false });
 
-	// Documents\My Games\<game>\SKSE, where Crash Logger writes
-	const auto dir = logger::log_directory();
+	// Where Crash Logger writes: the folder its ini names, else Documents\My Games\<game>\SKSE
+	auto          dir = logger::log_directory();
+	wchar_t       set[MAX_PATH]{};
+	std::error_code error;
+	GetPrivateProfileStringW(L"Debug", L"Crashlog Directory", L"", set, MAX_PATH, (std::filesystem::current_path(error) / L"Data/SKSE/Plugins/CrashLogger.ini").c_str());
+	if (*set && std::filesystem::is_directory(set, error)) {
+		dir = set;
+	}
 	if (!dir) {
 		return false;
 	}
 	hooks::Setup((*dir / L"CrashExplain-hooks.txt").c_str());
+	snapshot::Setup((*dir / L"CrashExplain-memory.bin").c_str());
 	return SKSE::GetMessagingInterface()->RegisterListener(MessageHandler);
 }

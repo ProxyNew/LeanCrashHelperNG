@@ -67,13 +67,15 @@ ARGS = ["rcx", "rdx", "r8", "r9"]
 class Crash:
     def __init__(self, text):
         self.text = text
-        v = re.search(r"^Skyrim (SSE|VR) v([\d.]+)", text, re.M)
+        self.memory = None  # snapshot.Snapshot, when the plugin saved one
+        v = re.search(r"^\w?Skyrim (SSE|VR) v([\d.]+)", text, re.M)  # one log has a stray letter in front
         self.version = v[2] if v else None
         self.game = "SkyrimVR.exe" if v and v[1] == "VR" else "SkyrimSE.exe"
         m = re.search(r'^Unhandled exception (?:"([^"]+)" )?at 0x([0-9A-Fa-f]+)(?: (\S[^\t|]*?\.(?i:dll|exe))\+([0-9A-Fa-f]+))?[ \t]*(.*)$', text, re.M)
         # a fault outside every module (a jump to 0) has no module; its offset is then the address itself
         self.exception, self.module, self.offset, self.insn = (
             (m[1] or "an exception", m[3], int(m[4] or m[2], 16), m[5].split(" | ")[0].strip()) if m else (None,) * 4)
+        m_code = m and m[1]
         # a C++ exception nobody caught: parameter 0 is MSVC's marker, parameter 3 the base of the module that threw it
         p = dict(re.findall(r"^\s*Parameter\[(\d)\]: 0x([0-9A-Fa-f]+)", text, re.M))
         self.thrower = None
@@ -85,10 +87,13 @@ class Crash:
         self.frames = []  # (index, probable, module, offset)
         self.base = None  # where the game's image is loaded
         stack = section(text, "CALL STACK") or section(text, "PROBABLE CALL STACK")  # older versions: probable frames only
-        for m in re.finditer(r"^\s*\[\s*(\d+)\](?:\[([PS])\])?\s+(0x[0-9A-Fa-f]+)\s+(\S[^\t|]*?\.(?i:dll|exe))\+([0-9A-Fa-f]+)(?: -> (\d+)\+)?", stack, re.M):
+        for m in re.finditer(r"^\s*\[\s*(\d+)\](?:\[([PS])\])?[ \t]+(0x[0-9A-Fa-f]+)[ \t]+(\S[^\t\n|]*?\.(?i:dll|exe))\+([0-9A-Fa-f]+)(?: -> (\d+)\+)?", stack, re.M):
             self.frames.append((int(m[1]), m[2] != "S", m[4], int(m[5], 16), m[6]))
             if m[4] == self.game:
                 self.base = int(m[3], 16) - int(m[5], 16)
+        near = [f[2] for f in self.frames if f[1]]
+        if m_code is None and len(near) > 2 and near[0].lower() == "kernelbase.dll" and near[1].lower().startswith("vcruntime"):
+            self.thrower = self.thrower or near[2]  # an older log without the code: RaiseException, called by the C++ throw
         self.regs = {}  # name: (value, what the log says of it, detail lines)
         for name, value, rest, detail in entries(section(text, "REGISTERS"), r"([A-Z0-9]{2,3})"):
             self.regs[name.lower()] = (value, rest, detail)
@@ -152,6 +157,8 @@ def patched(crash, exe_path, f):
     """When the instruction the log shows is not the game's own there, the game's code was changed in memory: the
     game's instruction covering that address and where it starts. None when they agree or the log shows none."""
     mine = (crash.insn or "").split()
+    if not mine and not re.search(r"\+[0-9A-Fa-f]+(?: -> \S+)?\t[a-z]", section(crash.text, "CALL STACK") + section(crash.text, "PROBABLE CALL STACK")):
+        return None  # this Crash Logger version prints no instructions at all
     disk = last_insn(exe_path, f, crash.offset + 1)  # the game's own instruction covering the fault
     if not disk or disk[0] == crash.offset and mine and disk[1].split()[0] == mine[0]:
         return None
@@ -200,12 +207,13 @@ def parse_place(s, i=0):
     ('tls',) or ('text', s)."""
     for pat, make in ((r"arg\(([\w+]+)\)", lambda m: ("arg", m[1])), (r"image ([0-9a-f]+)", lambda m: ("image", int(m[1], 16))),
                       (r"ret\(([0-9a-f]+)\)", lambda m: ("ret", int(m[1], 16))), (r"out\(([0-9a-f]+),([^)]*)\)", lambda m: ("out", int(m[1], 16), m[2])),
-                      (r"thread-local", lambda m: ("tls",)), (r"image(?![ \w])", lambda m: ("anyimage",))):
+                      (r"thread-local", lambda m: ("tls",)), (r"image(?! [0-9a-f]|\w)", lambda m: ("anyimage",))):
         m = re.compile(pat).match(s, i)
         if m:
             return make(m), m.end()
     if s.startswith("[image ", i):
-        m = re.compile(r"\[image ([0-9a-f]+|\?)\]").match(s, i)
+        m = re.compile(r"\[image ([0-9a-f]+|\?)\]").match(s, i)  # else an entry of a table in the image, below
+    if s.startswith("[image ", i) and m:
         return ("load", ("image", 0), None if m[1] == "?" else int(m[1], 16)), m.end()
     if s.startswith("[", i):
         p, j = parse_place(s, i + 1)
@@ -277,6 +285,11 @@ def has_args(p):
     return False
 
 
+def has_root_arg(p):
+    """Whether a place comes from an argument the trace could not follow further (see subst)."""
+    return p[0] in ("arg", "unknown-arg") or p[0] in ("load", "reach", "plus") and has_root_arg(p[1]) or p[0] == "or" and any(has_root_arg(x) for x in p[1])
+
+
 def hexo(o):
     return "+?" if o is None else (f"+{o:#x}" if o >= 0 else f"-{-o:#x}")
 
@@ -335,13 +348,25 @@ def value_words(v, frame_name):
 
 # ---------------------------------------------------------------- the report
 
-def operand_regs(insn):
+def is_pointer(raw):
+    return bool(raw) and raw[1].startswith("(") and not raw[1].startswith("(size_t")
+
+
+def operand_regs(insn, held=None, vals=None):
     """The registers of an instruction's memory operand -> [(register, 'address' or 'index')]; for a call through a
-    register, that register as the function address."""
+    register, that register as the function address. held, vals: the
+    log's registers and the kernel's, which tell the address from the index when the instruction does not."""
     m = re.search(r"\[([^\]]+)\]", insn)
     if not m:
         m = re.match(r"(?:call|jmp)\s+(r\w+)$", insn.strip())
         return [(m[1], "function")] if m and m[1] in REGS else []
+    two = re.fullmatch(r"(r\w+)\+(r\w+)\*1", m[1].split("+0x")[0].split("-0x")[0])
+    if two:  # with no scale either can be the address
+        first, second = ([parse_value((vals or {}).get(r, ""))[0] == "at" for r in (two[1], two[2])])
+        if first == second:
+            first, second = (is_pointer((held or {}).get(r)) for r in (two[1], two[2]))
+        if second and not first:
+            return [(two[1], "index"), (two[2], "address")]
     regs = [(r, "index" if star else "address") for r, star in re.findall(r"\b(r\w+|e\w\w)\b(\s*\*)?", m[1]) if r in REGS]
     return [(r, "index" if k and role == "address" and len(regs) == 2 else role) for k, (r, role) in enumerate(regs)]
 
@@ -351,13 +376,9 @@ def explain(crash, exes, html=None, data=None):
     if crash.exception is None:
         return ["Not explained: the log has no 'Unhandled exception' line."]
     if crash.thrower:  # nothing for the kernel to trace: the module that threw is the answer
-        import report as page
-        v = page.cxx_exception(crash)
-        if html:
-            page.write_short(html, crash, v)
-        return [re.sub(r"<[^>]+>", "", v)]
+        return from_log(crash, html, "")
     if crash.version not in VERSIONS:
-        return [f"Not explained: the log is from Skyrim {crash.version}; the kernel's data is for {', '.join(VERSIONS)}."]
+        return from_log(crash, html, f"Not explained: the log is from Skyrim {crash.version}; the kernel's data is for {', '.join(VERSIONS)}.")
     exe_path = pick_exe(crash.version, exes)
     if exe_path is None:
         return [f"Not explained: none of the executables given (--exe or CRASHEXPLAIN_EXE) is the unpacked "
@@ -365,9 +386,21 @@ def explain(crash, exes, html=None, data=None):
     fs = functions(crash.version)
     first = next((k for k, fr in enumerate(crash.frames) if fr[1] and fr[2] == crash.game), None)
     if first is None or crash.base is None:
-        return [f"Not explained: no probable frame of the call stack is in {crash.game}."]
+        return from_log(crash, html, f"Not explained: no probable frame of the call stack is in {crash.game}.")
     at_fault = first == 0 and crash.module == crash.game
     crash.patched = None
+    import gamenames
+    import narrate
+    crash.names = gamenames.Names(crash.version)
+    whole = list(crash.regs.values()) + list(crash.stack.values())
+    if crash.memory:  # the object's own function table says what it is, and whether a pointer is to its start
+        crash.memory.open_image(exe_path, crash.names)
+        for values in (crash.regs, crash.stack):
+            for k, raw in values.items():
+                if crash.memory.class_at(raw[0]):
+                    _, text, detail = crash.memory.describe(raw[0])
+                    values[k] = (raw[0], text, raw[2] if narrate.record(raw) else detail)
+    crash.regs, crash.stack = (crash.names.relabel(x, whole) for x in (crash.regs, crash.stack))
     frames = []  # the run of probable game frames from the first: {f, site, id}
     for k in range(first, len(crash.frames)):
         _, probable, mod, off, fid = crash.frames[k]
@@ -378,8 +411,10 @@ def explain(crash, exes, html=None, data=None):
         if f is None or site is None:
             break
         frames.append({"f": f, "site": site, "id": fid, "ret": off, "insn": insn})
+    for inner, caller in zip(frames, frames[1:]):
+        inner["cut"] = broken(crash, exe_path, fs, inner["f"], caller)
     if not frames:
-        return ["Not explained: the first game frame's return address does not follow a call the kernel can decode."]
+        return from_log(crash, html, "Not explained: the first game frame's return address does not follow a call the kernel can decode.")
     crash.in_data = crash.module == crash.game and not in_code(exe_path, crash.offset)
     if at_fault and not crash.in_data:
         crash.patched = patched(crash, exe_path, frames[0]["f"])
@@ -413,11 +448,37 @@ def explain(crash, exes, html=None, data=None):
     return report(crash, frames, at_fault, html, data)
 
 
+def headline(crash):
+    acc = f"; it tried to {crash.access[0]} {crash.access[1]}" if crash.access else ""
+    where = f"{crash.module}+{crash.offset:X}" if crash.module else f"{crash.offset:#x} (in no module)"
+    return f"{crash.exception} at {where}: {crash.insn}{acc}"
+
+
+def from_log(crash, html, why):
+    """The answer when the kernel has nothing to trace: the verdict the log alone supports, else why there is none."""
+    import report as page
+    if crash.exception is None or crash.module == crash.game and crash.offset == 0:
+        return [why]
+    return [headline(crash), page.write_short(html, crash)]
+
+
+def broken(crash, exe_path, fs, inner, caller):
+    """Whether something may have run between the caller's call and the function inner, so that the values the caller passed
+    are not known to be the ones inner got: the game's own call goes elsewhere (a hook, or a jump onwards), or a DLL changed
+    that call or inner's first bytes. A call through a pointer cannot be checked."""
+    m = re.match(r"call 0x14([0-9a-f]{7})$", caller["insn"] or "")
+    if m and owner(fs, int(m[1], 16)) != inner:
+        jump = re.match(r"[0-9a-f]+: jmp 0x14([0-9a-f]{7})$", (run(["dis", exe_path, m[1], f"{int(m[1], 16) + 1:x}"], check=False).splitlines() or [""])[0])
+        if not jump or int(jump[1], 16) != inner:
+            return True
+    return any(mod == crash.game and (inner <= off < inner + 16 or off <= caller["site"] < off + n) for mod, off, n, _, _ in getattr(crash, "hooks", []))
+
+
 def lift(v, frames, n):
     """A value of frame n, rewritten frame by frame into the terms of the outermost frame it can reach.
     -> (value, frame it is in, steps [(frame, what the caller passed)])."""
     steps = []
-    while n + 1 < len(frames) and frames[n + 1]["depth"] is not None:
+    while n + 1 < len(frames) and frames[n + 1]["depth"] is not None and not frames[n].get("cut"):
         caller = frames[n + 1]["vals"]
         if v[0] == "other" and v[1].startswith("entry "):
             w = parse_value(caller.get(v[1][6:], "?"))
@@ -453,7 +514,7 @@ def report(crash, frames, at_fault, html=None, data=None):
             w, m, _ = lift(parse_value(v), frames, n)
             known.setdefault((m, key(w)), raw)
     if at_fault:
-        regs = operand_regs(crash.insn or "")
+        regs = crash.operands = operand_regs(crash.insn or "", crash.regs, frames[0]["vals"])
     else:  # the pointer the call went through, then the arguments it passed
         regs = [(r, "table" if role == "address" else role) for r, role in operand_regs(frames[0]["insn"] or "")]
         regs += [(r, "argument") for r in ARGS if r in frames[0]["vals"] and r not in dict(regs)]
@@ -462,13 +523,22 @@ def report(crash, frames, at_fault, html=None, data=None):
         if r not in frames[0]["vals"]:
             continue
         w, m, steps = lift(parse_value(frames[0]["vals"][r]), frames, 0)
-        items.append({"reg": r, "role": role, "raw": crash.regs.get(r) if at_fault else None, "w": w, "m": m, "hops": [n for n, _ in steps],
-                      "path": chain(w, lambda sub, m=m: known.get((m, key(sub))))})
+        raw, now = crash.regs.get(r) if at_fault else None, None
+        logged = live = lambda place, m=m: known.get((m, key(("at", place, 0))))
+        if crash.memory:
+            def live(place, logged=logged):  # what the log does not show, worked out from the saved memory
+                a = None if logged(place) else crash.memory.address(place, logged)
+                return logged(place) if a is None else crash.memory.describe(a)
+            if w[0] == "at" and w[2] is not None and raw:
+                w = ("at", crash.memory.settle(w[1], raw[0] - w[2], logged), w[2])
+                if w[1][0] == "load" and w[1][2] is not None:  # the place itself, not the log's value for it
+                    a = crash.memory.address(w[1][1], logged)
+                    now = a and crash.memory.u64(a + w[1][2])
+        items.append({"reg": r, "role": role, "raw": raw, "w": w, "m": m, "hops": [n for n, _ in steps], "live": live,
+                      "now": now, "path": chain(w, lambda sub, live=live: live(sub[1]))})
     import report as page
     v = page.write(html, crash, frames, at_fault, items, data)
-    acc = f"; it tried to {crash.access[0]} {crash.access[1]}" if crash.access else ""
-    where = f"{crash.module}+{crash.offset:X}" if crash.module else f"{crash.offset:#x} (in no module)"
-    return [f"{crash.exception} at {where}: {crash.insn}{acc}"] + ([v] if v else [])
+    return [headline(crash)] + ([v] if v else [])
 
 
 def chain(v, live_of):
@@ -482,6 +552,16 @@ def chain(v, live_of):
     if p[0] not in ("load", "arg", "ret", "out", "tls", "image", "anyimage"):
         return None
     return p, [(q[2], live_of(("at", q, 0))) for q in reversed(loads)], v[2], live_of(("at", p, 0))
+
+
+def memory_beside(log_path, crash):
+    """The memory CrashExplainHooks saved at this crash (snapshot.py), or None."""
+    import snapshot
+    try:
+        found = snapshot.Snapshot(open(os.path.join(os.path.dirname(os.path.abspath(log_path)), "CrashExplain-memory.bin"), "rb").read())
+        return found if found.fits(crash) else None
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def hooks_beside(log_path, crash):
@@ -511,6 +591,7 @@ def main():
         sys.exit("give --exe or set CRASHEXPLAIN_EXE to the unpacked game executable")
     crash = Crash(open(o.log, encoding="utf-8", errors="replace").read())
     crash.hooks = hooks_beside(o.log, crash)
+    crash.memory = memory_beside(o.log, crash)
     lines = explain(crash, exes, o.html, o.data)
     print("\n".join(lines))
 

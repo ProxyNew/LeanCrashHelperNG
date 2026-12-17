@@ -7,6 +7,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import crashexplain as c  # noqa: E402
 import gamenames  # noqa: E402
 import history
+import narrate  # noqa: E402
+import random  # noqa: E402
 import report  # noqa: E402
 import plugins  # noqa: E402
 import struct  # noqa: E402
@@ -154,19 +156,172 @@ class PluginTests(unittest.TestCase):
         self.assertNotIn("X.esp", out.split("1 x")[0])
 
 
+def crash_of(text=LOG, **fields):
+    x = c.Crash(text)
+    for k, v in fields.items():
+        setattr(x, k, v)
+    return x
+
+
+class NoNames:
+    globals, poly = {0x10: "TES"}, {"TESObjectREFR"}
+
+    def field(self, cls, off):
+        return {("TES", 8): ("cells", "BSTArray<TESObjectCELL *>", "value", "")}.get((cls, off))
+
+    def function(self, rva, fid):
+        return None
+
+
+class Parts(unittest.TestCase):
+    def test_a_pointer_to_an_inner_part_gets_the_parts_class(self):
+        import gamenames
+        names = gamenames.Names("1.6.1170")
+        raws = {"rax": (0x1000, "(PlayerCharacter*)", []), "rbx": (0x10A0, "(PlayerCharacter*)", []), "rcx": (0x5000, "(PlayerCharacter*)", [])}
+        self.assertEqual([r[1] for r in names.relabel(raws, raws.values()).values()], ["(PlayerCharacter*)", "(MagicTarget*) in PlayerCharacter", "(PlayerCharacter*)"])
+
+
+class Memory(unittest.TestCase):
+    """A snapshot in the format of plugin/src/Snapshot.cpp: an object at 0x10000 whose +0x18 points to one at 0x20000."""
+    def setUp(self):
+        import struct
+        import snapshot
+        block = lambda **at: b"".join(at.get(f"x{o:x}", 0).to_bytes(8, "little") for o in range(0, 256, 8))
+        blocks = {0x10000: block(x18=0x20000, x20=0x30000), 0x20000: block(x8=5)}
+        section = lambda tag, value, body: struct.pack("<4sIQ", tag, len(body), value) + body
+        regs = dict.fromkeys(snapshot.REGS, 0) | {"rbx": 0x10000}
+        pack = lambda r: struct.pack("<17Q", *r.values())
+        self.data = (b"CXSNAP1\0" + section(b"EXCP", 0x140001000, struct.pack("<6Q16x", 0xC0000005, 0, 0, 0x140000000, 0x1000000, 1) + pack(regs))
+                     + section(b"THRD", 7, pack(regs | {"rsi": 0x10000}) + bytes(64))
+                     + section(b"MAPS", 0, struct.pack("<QQII", 0x10000, 0x21000, 4, 0) + struct.pack("<QQII", 0x30000, 0x31000, 0, 0))
+                     + section(b"BLKS", 2, struct.pack("<2Q", *blocks) + b"".join(blocks.values())))
+        self.m = snapshot.Snapshot(self.data)
+
+    def test_terms_get_the_values_memory_held(self):
+        known = lambda p: (0x10000, "", []) if p == ("arg", "rcx") else None
+        inner = ("load", ("arg", "rcx"), 0x18)
+        self.assertEqual(self.m.address(inner, known), 0x20000)
+        self.assertEqual(self.m.address(("load", inner, 8), known), 5)
+        self.assertIsNone(self.m.address(("load", ("arg", "rdx"), 8), known))  # not known, so not guessed
+        self.assertEqual(self.m.settle(("or", [("load", inner, 8), inner]), 0x20000, known), inner)
+        self.assertEqual(self.m.settle(("load", ("arg", "rcx"), None), 0x30000, known), ("load", ("arg", "rcx"), 0x20))
+
+    def test_states_threads_and_a_file_cut_short(self):
+        import snapshot
+        self.assertEqual([self.m.state(a) for a in (0x10000, 0x30000, 0x50000)], ["data", "reserved", "free"])
+        self.assertEqual(self.m.sharing(0x10018, 0x10000), 1)
+        self.assertFalse(snapshot.Snapshot(self.data[:-9]).blocks)
+
+    def test_a_placed_object_is_not_its_base_record(self):
+        import narrate
+        r = narrate.record((1, "(TESObjectREFR*)", ["\t\tObject Reference: ", '\t\tFile: "A.esp"', '\t\tName: "Book"', "\t\tFormID: 0x000ED604", "\t\tFormType: Book (27)",
+                                                    '\t\tFile: "B.esm"', "\t\tFormID: 0x06000A92", "\t\tFormType: Reference (61)"]))
+        self.assertEqual((r["id"], r["chain"], r["name"], r["base"]), ("0x06000A92", ["B.esm"], "Book", ("0x000ED604", ["A.esp"])))
+
+    def test_values_stop_at_a_broken_link(self):
+        frames = [{"depth": 8, "vals": {}}, {"depth": 8, "vals": {"rcx": "arg(rdx)+0x0"}}]
+        v = ("at", ("arg", "rcx"), 0)
+        self.assertEqual(c.lift(v, frames, 0)[1], 1)
+        frames[0]["cut"] = True
+        self.assertEqual(c.lift(v, frames, 0), (v, 0, []))
+
+    def test_a_hook_breaks_the_link(self):
+        crash, caller = c.Crash(""), {"insn": "call 0x140002000", "site": 0x1010}
+        self.assertFalse(c.broken(crash, "", [0x1000, 0x2000], 0x2000, caller))
+        crash.hooks = [(crash.game, 0x2000, 5, "jmp", "Mod.dll")]
+        self.assertTrue(c.broken(crash, "", [0x1000, 0x2000], 0x2000, caller))
+
+    def test_file_names(self):
+        import narrate
+        self.assertEqual(narrate.files([(1, r'(char*) "meshes\armor\[elle]maid\dress shiny.tri"', []), (1, r'(char*) "\4.hkx"', [])]),
+                         [r"meshes\armor\[elle]maid\dress shiny.tri"])
+
+    def test_another_object_in_the_place_is_told_and_not_suspected(self):
+        import gamenames
+        import narrate
+        names, crash = gamenames.Names("1.6.1170"), c.Crash("")
+        crash.memory = self.m
+        process = ("load", ("arg", "rcx"), 0xF8)
+        live = {("arg", "rcx"): (0x1000, "(Character*)", ["FormID: 0x0001A67D"]), process: (0x2000, "(TESObjectREFR*)", ["FormID: 0x0002FF3F"])}.get
+        it = {"reg": "rdx", "role": "address", "raw": (5, "", []), "now": None, "w": ("at", ("load", process, 0x50), 0), "live": live,
+              "path": (("arg", "rcx"), [(0xF8, live(process))], 0, live(("arg", "rcx")))}
+        self.assertIn("now holds a placed object", narrate.reused(it, crash, names)[0])
+        self.assertEqual([s.name for s in narrate.suspects(crash, [], [it], names)], ["0x0001A67D"])
+        live = {("arg", "rcx"): live(("arg", "rcx")), process: (0x2000, "(void*)", [])}.get
+        self.assertIsNone(narrate.reused(it | {"live": live}, crash, names))
+
+    def test_a_place_that_changed_since_is_told(self):
+        import narrate
+        crash = c.Crash("")
+        crash.memory = self.m
+        it = {"raw": (0x99, "", []), "now": 0x20000, "w": ("at", ("load", ("arg", "rcx"), 0x18), 0), "live": lambda p: (0x10000, "", [])}
+        text = narrate.since(it, crash)
+        self.assertIn("something changed it", text)
+        self.assertIn("1 other thread had", text)
+
+
+class Narrate(unittest.TestCase):
+    """No crash type falls through: every value, kernel term and stop gives words and steps."""
+
+    def test_every_value_has_a_kind(self):
+        r = random.Random(1)
+        for v in [0, 1, 0xFFFF, 0x10000, (1 << 64) - 1, 1 << 63, 0x3F800000] + [r.getrandbits(r.choice((8, 20, 32, 47, 64))) for _ in range(5000)]:
+            self.assertTrue(all(narrate.kind(v, crash_of())))
+        self.assertEqual(narrate.kind(0x656D6167, crash_of())[1], "a piece of text ('game')")
+
+    def test_every_kernel_place_is_read_and_said(self):
+        """The forms are those of place() in kernel/src/term.rs."""
+        r = random.Random(2)
+        off = lambda: r.choice(("+?", "+0x0", "+0x8", "-0x10"))
+
+        def place(d):
+            if d == 0 or r.random() < .2:
+                return r.choice(("arg(rcx)", "arg(stk+28)", "image", "image 5a0", "[image ?]", "[image 10]", "thread-local", "ret(1a)", "out(1a,+0x8)"))
+            return r.choice((lambda: f"[{place(d - 1)}{off()}]", lambda: f"reach({place(d - 1)})", lambda: f"({place(d - 1)} or {place(d - 1)})"))()
+        for _ in range(3000):
+            text = place(4) + off()
+            v = c.parse_value(text)
+            self.assertEqual(v[0], "at", text)
+            words, _, shape = narrate.say(v[1], lambda p: None, NoNames(), lambda p: None)
+            self.assertIn(shape, ("object", "list"))
+            self.assertTrue(words is None or "None" not in words, (text, words))
+        self.assertEqual(narrate.say(c.parse_value("[[[image 10]+0x8]+?]+0x0")[1], lambda p: None, NoNames(), None)[:2],
+                         ("an entry of the cells list of a TES object", "TESObjectCELL"))
+
+    def test_every_stop_gives_a_verdict_and_steps(self):
+        for exc in list(narrate.EXCEPTIONS) + ["EXCEPTION_ACCESS_VIOLATION", "EXCEPTION_SINGLE_STEP", "0xC0000999"]:
+            for module in ("SkyrimSE.exe", "Mod.dll", "nvwgf2umx.dll", "ntdll.dll", "tbbmalloc.dll", None):
+                for insn in ("mov rcx, [rcx+rbp*8]", "call rax", "", "int3", "nop"):
+                    what, _, steps = narrate.tell(crash_of(exception=exc, module=module, insn=insn), [], [], None)
+                    self.assertTrue(what.endswith(".") and steps, (exc, module, insn, what))
+
+    def test_the_mod_that_handed_over_the_value_is_named(self):
+        text = LOG.replace("SkyrimSE.exe+07AF440 -> 42703+0x30\tinc ebx", "OneMod.dll+0000440\tinc ebx |  C:\\src\\A.cpp:12 void NS::Take(int) [?Take@NS@@]")
+        x = crash_of(text)
+        v = c.parse_value("arg(rcx)+0x0")
+        it = {"reg": "rcx", "role": "address", "raw": x.regs["rcx"], "w": v, "m": 0, "hops": [], "path": None, "live": lambda p: None}
+        x.operands = [("rcx", "address")]
+        what, who, steps = narrate.tell(x, [it], [{"f": 1, "id": None}], NoNames())
+        self.assertIn("from what OneMod.dll handed the game", what)
+        self.assertEqual((who[0].strength, who[0].name), ("direct", "OneMod.dll"))
+        self.assertIn("NS::Take (A.cpp:12)", who[0].why)
+        self.assertIn("OneMod.dll", steps[0])
+
+    def test_address_and_index_without_a_scale(self):
+        regs = {"r14": (5, "(size_t) [5]", []), "rbp": (9, "(void*)", [])}
+        self.assertEqual(c.operand_regs("mov al, [r14+rbp*1]", regs), [("r14", "index"), ("rbp", "address")])
+        self.assertEqual(c.operand_regs("mov al, [r14+rbp*1]", regs, {"r14": "arg(rcx)+0x0", "rbp": "I"}), [("r14", "address"), ("rbp", "index")])
+
+
 class PapyrusCall(unittest.TestCase):
-    def test_names_native_script_and_plugin(self):
-        import report, types
+    def test_names_the_running_script_and_its_plugin(self):
         text = ("PLUGINS:\n\t[ 0]     Skyrim.esm\n\t[4D]     Mod.esp\n\t[FE:  2]     Light.esp\n\nSTACK:\n"
-                '[alias A on quest Q (FE002801)].s.OnUpdate() - "Light_Script.psc" Line 0\n'
-                '[alias B on quest R (4D59F0D3)].t.OnUpdate() - "Other.psc" Line 3\n')
-        s = report.papyrus_call(types.SimpleNamespace(text=text),
-                                ["Character (unnamed function)", "Actor::IsHostileToActor", "function 9f82a0",
-                                 "BSScript::NF_util::NativeFunctionBase::Call"])
-        self.assertIn("Actor::IsHostileToActor", s)
-        self.assertIn("Light_Script.psc", s)
-        self.assertIn("Light.esp", s)
-        self.assertEqual(report.papyrus_call(types.SimpleNamespace(text=text), ["Actor::Update"]), "")
+                '\t[RSP+0  ] 0x1      (BSScript::NativeFunction3<TESFaction,void>*)\n\t\tFunction: "SetAlly"\n\t\tStack Trace:\n'
+                '[alias B on quest R (4D59F0D3)].t.OnUpdate() - "Other.psc" Line 3\n\t\tStack Trace:\n'
+                '[F (0001BCC0)].Faction.SetAlly() - "<native>" Line ?\n[alias A on quest Q (FE002801)].s.OnUpdate() - "Light_Script.psc" Line 0\n')
+        self.assertEqual(narrate.script(crash_of(text=text), True), ("SetAlly", "Light_Script.psc", "Light.esp"))
+        self.assertIsNone(narrate.script(crash_of(text=text), False))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,7 +24,7 @@ else()
 	set(NAME "CrashExplainHooks")
 endif ()
 set(AUTHOR "ProxyNew")
-set(VERSION 0.1.0)
+set(VERSION 0.2.0)
 
 project(
 	${NAME}
@@ -196,7 +196,7 @@ endif ()
 
 # HookTest.exe stands in for the game (no CommonLib, no SKSE): it hooks two of its own functions the way plugins do, crashes inside them and checks the
 # report names both. Run it from the build folder
-add_executable(HookTest tests/HookTest.cpp src/Hooks.cpp)
+add_executable(HookTest tests/HookTest.cpp src/Hooks.cpp src/Snapshot.cpp)
 target_link_libraries(HookTest PRIVATE zydis)
 # Patches its own functions by address, so no incremental-link jump stubs in between
 target_link_options(HookTest PRIVATE /INCREMENTAL:NO)

@@ -166,7 +166,7 @@ def build(src, exe, include):
 GLOSSARY = [
     (r"PlayerCharacter$", "the player"),
     (r"(Actor|Character)$", "an NPC or creature"),
-    (r"TESObjectREFR$", "a placed object, a reference in a cell"),
+    (r"TESObjectREFR$", "a placed object in a cell"),
     (r"TESObjectCELL$", "a cell"),
     (r"TESForm$", "a record"),
     (r"ActorKnowledge$", "what one actor knows about another, for detection"),
@@ -292,16 +292,33 @@ class Names:
                     return found
         return None
 
-    def siblings_with_pointer(self, cls, off):
-        """Classes that share cls's first base and keep a pointer at off: what code reading a pointer there expects."""
-        first = (self.bases.get(cls) or [(None, 0)])[0][0]
-        out = []
-        for c, bs in self.bases.items():
-            if c != cls and bs and bs[0][0] == first:
-                f = self.field(c, off)
-                if f and f[2] in ("ptr", "smartptr"):
-                    out.append((c, f[0]))
-        return sorted(out)
+    def kin(self, cls):
+        """cls and every class it is built on."""
+        return {cls}.union(*(self.kin(b) for b, _ in self.bases.get(cls, [])))
+
+    def foreign(self, have, want):
+        """Whether an object of class have cannot be the object of class want that belongs there."""
+        return bool(have and want and have in self.fields and want in self.fields and want not in self.kin(have) and have not in self.kin(want))
+
+    def parts(self, cls, at=0, depth=0):
+        """The base objects with a function table inside cls after its start -> {offset: class}. The log gives a pointer to one the whole's type."""
+        out = {}
+        for b, bo in self.bases.get(cls, []):
+            if depth < 6:
+                out.update({o: c for o, c in self.parts(b, at + bo, depth + 1).items() if o not in out})
+                if at + bo and b in self.poly:
+                    out[at + bo] = b
+        return out
+
+    def relabel(self, raws, whole):
+        """Logged values with each pointer to an inner part, when the whole object's start is logged too, under the part's own class."""
+        whole = {(raw[0], raw[1]) for raw in whole}
+        out = {}
+        for k, raw in raws.items():
+            m = re.match(r"\((\w+)\*\)", raw[1] or "")
+            part = next((c for o, c in self.parts(m[1]).items() if (raw[0] - o, raw[1]) in whole), None) if m else None
+            out[k] = (raw[0], f"({part}*) in {m[1]}", raw[2]) if part else raw
+        return out
 
 
 def load_rename():

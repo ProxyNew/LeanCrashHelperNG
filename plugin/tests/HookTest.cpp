@@ -3,13 +3,16 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <windows.h>
 
-#include "../src/Hooks.h"
+#include "../src/Snapshot.h"
 
 uint8_t*      g_tramp;
 void*         g_into;  // where the trampoline leads: a function of another module (ntdll)
 volatile int* g_null;
+char* volatile* volatile g_chain;  // a global Crash uses -> an object -> a text only the memory snapshot can reach
+const char    kMark[] = "behind two pointers";
 
 void Write(void* at, const uint8_t* bytes, size_t n)
 {
@@ -37,6 +40,8 @@ __declspec(noinline) void ArmCrash()
 __declspec(noinline) void Crash()
 {
 	ArmCrash();
+	if (!g_chain)
+		return;
 	*g_null = 1;  // the access violation
 	ArmCrash();
 }
@@ -52,6 +57,24 @@ __declspec(noinline) void Caller()
 	g_null = nullptr;
 }
 
+// The snapshot has every section and the text that only following two pointers from a global leads to.
+int CheckSnapshot(const wchar_t* path)
+{
+	FILE* f = nullptr;
+	std::string saved;
+	if (_wfopen_s(&f, path, L"rb"), !f)
+		return puts("FAIL: no memory snapshot written"), 1;
+	for (static char part[65536]; const size_t n = fread(part, 1, sizeof part, f);) saved.append(part, n);
+	fclose(f);
+	std::string mark(kMark, sizeof kMark);
+	for (char& c : mark) c ^= 0x55;
+	for (const std::string& want : { std::string("CXSNAP1\0EXCP", 12), std::string("THRD"), std::string("MAPS"), std::string("BLKS"), mark })
+		if (saved.find(want) == std::string::npos)
+			return printf("FAIL: the memory snapshot (%zu bytes) lacks %.12s\n", saved.size(), want.c_str()), 1;
+	printf("PASS, memory snapshot %zu bytes\n", saved.size());
+	return 0;
+}
+
 int main()
 {
 	char dir[MAX_PATH];
@@ -64,7 +87,33 @@ int main()
 	wchar_t wout[MAX_PATH];
 	MultiByteToWideChar(CP_ACP, 0, out, -1, wout, MAX_PATH);
 	hooks::Setup(wout);
+	wchar_t wmemory[MAX_PATH];
+	swprintf_s(wmemory, L"%.*sCrashExplain-memory.bin", static_cast<int>(wcsrchr(wout, L'\\') + 1 - wout), wout);
+	DeleteFileW(wmemory);
+	snapshot::Setup(wmemory);
+	char* text2 = static_cast<char*>(malloc(4096));
+	for (size_t i = 0; i < sizeof kMark; ++i) text2[i] = kMark[i] ^ 0x55;  // kept apart from the constant in this exe
+	char** object = static_cast<char**>(calloc(64, sizeof(char*)));
+	object[40] = text2, g_chain = object, text2 = nullptr, object = nullptr;
+	CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(INFINITE); return 0; }, nullptr, 0, nullptr));
+	Sleep(50);
 	AddVectoredExceptionHandler(1, &hooks::OnException);
+	AddVectoredExceptionHandler(0, [](EXCEPTION_POINTERS* e) -> LONG {  // like Crash Logger, raises and handles exceptions of its own
+		if (e->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+			const auto probe = [](void*) -> DWORD {
+				__try {
+					RaiseException(EXCEPTION_INT_DIVIDE_BY_ZERO, 0, 0, nullptr);
+				} __except (EXCEPTION_EXECUTE_HANDLER) {
+				}
+				return 0;
+			};
+			probe(nullptr);
+			const HANDLE worker = CreateThread(nullptr, 0, probe, nullptr, 0, nullptr);
+			WaitForSingleObject(worker, 5000);
+			CloseHandle(worker);
+		}
+		return EXCEPTION_CONTINUE_SEARCH;
+	});
 	// The trampoline: within 2 GB of this image so a rel32 reaches it, holding jmp [rip+0] -> g_into.
 	const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
 	for (uintptr_t a = base - 0x10000000; !g_tramp && a > base - 0x70000000; a -= 0x100000)
@@ -92,6 +141,7 @@ int main()
 	snprintf(want2, sizeof want2, "hook HookTest.exe+%llX 6 jmp ", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(&Crash) - base));
 	const bool ok = strstr(text, want1) && strstr(text, " through ") && strstr(text, want2) && strstr(text, "exception C0000005") &&
 	                (strstr(text, "KERNEL32.DLL+") || strstr(text, "kernel32.dll+") || strstr(text, "KERNELBASE.dll+"));
-	puts(ok ? "PASS" : "FAIL: the report does not name both hooks");
-	return ok ? 0 : 1;
+	if (!ok)
+		return puts("FAIL: the report does not name both hooks"), 1;
+	return CheckSnapshot(wmemory);
 }

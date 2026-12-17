@@ -4,7 +4,7 @@
 // It reads no game address or structure, so one build serves every game version (CommonLibSSE-NG for SE, AE and VR). Vanilla game code reaches other modules only
 // through its import table, so a jmp or call whose target lies outside the game, by a relative offset or through a
 // pointer that is not an import slot, is code another DLL wrote. Bytes changed into anything else are not seen.
-#include "Hooks.h"
+#include "Snapshot.h"
 
 #include <cstdarg>
 #include <cstdint>
@@ -16,7 +16,7 @@
 
 namespace
 {
-	constexpr const char* kName = "CrashExplain Hooks 0.1.0";
+	constexpr const char* kName = "CrashExplain Hooks 0.2.0";
 	uintptr_t             g_base, g_end, g_iat, g_iatEnd;  // the game image and its import address table
 	wchar_t               g_out[MAX_PATH];
 	ZydisDecoder          g_dec;
@@ -26,6 +26,9 @@ namespace
 	int                   g_nScanned, g_hooks;
 	uintptr_t             g_lastAt;
 	ULONGLONG             g_lastTick;
+	DWORD                 g_lastThread;
+	const EXCEPTION_RECORD* g_lastRecord;
+	EXCEPTION_RECORD      g_last;
 
 	void Put(const char* fmt, ...)
 	{
@@ -127,6 +130,11 @@ namespace
 				immReg = ZYDIS_REGISTER_NONE;
 				continue;
 			}
+			for (int k = 0; k < ins.operand_count_visible; ++k) {
+				ZyanU64 place = 0;
+				if (ops[k].type == ZYDIS_OPERAND_TYPE_MEMORY && ops[k].mem.base == ZYDIS_REGISTER_RIP && ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins, &ops[k], at, &place)))
+					snapshot::Root(place);
+			}
 			const uintptr_t t = Target(at, ins, ops, immReg, imm);
 			if (t && (t < g_base || t >= g_end)) {
 				const uintptr_t lead = Follow(t);
@@ -167,6 +175,48 @@ namespace
 		}
 	}
 
+	// Moves c to its caller the way the unwinder does; false when the stack cannot be read.
+	bool Up(CONTEXT& c)
+	{
+		DWORD64                 image = 0, frameBase = 0;
+		const RUNTIME_FUNCTION* rf = RtlLookupFunctionEntry(c.Rip, &image, nullptr);
+		if (rf) {
+			void* data = nullptr;
+			RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, c.Rip, const_cast<RUNTIME_FUNCTION*>(rf), &c, &data, &frameBase, nullptr);
+			return true;
+		}
+		if (!Readable(c.Rsp, 8))  // a leaf or code no module describes: its return address is on top of the stack
+			return false;
+		c.Rip = *reinterpret_cast<const DWORD64*>(c.Rsp);
+		c.Rsp += 8;
+		return true;
+	}
+
+	// Whether the last reported crash is still being handled, which makes it the one to keep: Crash Logger raises and
+	// catches exceptions of its own while it writes its log, on worker threads too. Windows keeps a crash's record on the
+	// stack of the thread that crashed, above everything the handlers push, until the handling ends.
+	bool StillHandled(const EXCEPTION_POINTERS* e)
+	{
+		if (!g_lastThread)
+			return false;
+		uintptr_t sp = e->ContextRecord->Rsp;
+		if (g_lastThread != GetCurrentThreadId()) {
+			const HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, g_lastThread);
+			if (!thread)
+				return false;
+			CONTEXT c{};
+			c.ContextFlags = CONTEXT_CONTROL;
+			if (SuspendThread(thread) != static_cast<DWORD>(-1)) {
+				if (GetThreadContext(thread, &c))
+					sp = c.Rsp;
+				ResumeThread(thread);
+			}
+			CloseHandle(thread);
+		}
+		const uintptr_t at = reinterpret_cast<uintptr_t>(g_lastRecord);
+		return sp < at && at - sp < 0x100000 && Readable(at, sizeof g_last) && !memcmp(g_lastRecord, &g_last, sizeof g_last);
+	}
+
 	void Report(const EXCEPTION_POINTERS* e)
 	{
 		SYSTEMTIME now;
@@ -178,18 +228,8 @@ namespace
 		CONTEXT c = *e->ContextRecord;  // walk the stack the way the unwinder does, scanning each game frame
 		for (int frame = 0; frame < 48 && c.Rip; ++frame) {
 			ScanFunction(c.Rip);
-			DWORD64                 image = 0;
-			const RUNTIME_FUNCTION* rf = RtlLookupFunctionEntry(c.Rip, &image, nullptr);
-			if (rf) {
-				void*   data = nullptr;
-				DWORD64 frameBase = 0;
-				RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, c.Rip, const_cast<RUNTIME_FUNCTION*>(rf), &c, &data, &frameBase, nullptr);
-			} else {  // a leaf or code no module describes: its return address is on top of the stack
-				if (!Readable(c.Rsp, 8))
-					break;
-				c.Rip = *reinterpret_cast<const DWORD64*>(c.Rsp);
-				c.Rsp += 8;
-			}
+			if (!Up(c))
+				break;
 		}
 		Put("scanned %d game function piece(s), %d hook(s)\n", g_nScanned, g_hooks);
 		const HANDLE f = CreateFileW(g_out, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -221,9 +261,15 @@ namespace hooks
 		const ULONGLONG tick = GetTickCount64();
 		if (at == g_lastAt && tick - g_lastTick < 2000)
 			return EXCEPTION_CONTINUE_SEARCH;
-		g_lastAt = at, g_lastTick = tick;
 		__try {
+			if (StillHandled(e))
+				return EXCEPTION_CONTINUE_SEARCH;
+			g_lastAt = at, g_lastTick = tick, g_lastThread = GetCurrentThreadId(), g_lastRecord = e->ExceptionRecord, g_last = *g_lastRecord;
 			Report(e);
+		} __except (EXCEPTION_EXECUTE_HANDLER) {
+		}
+		__try {
+			snapshot::Write(e);
 		} __except (EXCEPTION_EXECUTE_HANDLER) {
 		}
 		return EXCEPTION_CONTINUE_SEARCH;

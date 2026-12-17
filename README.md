@@ -1,19 +1,20 @@
 # CrashExplain
 
 Reads a Crash Logger log of Skyrim SE 1.5.97, 1.6.640, 1.6.1170, 1.6.1179 (GOG) or 1.7.104, or of Skyrim VR 1.4.15,
-and says what went wrong and where the bad value came from, read from the game's code by the EffectMap kernel: for
+and says what went wrong, where the bad value came from, what it points to and what to do about it, read from the game's code by the EffectMap kernel: for
 the faulting instruction (or, when the fault is in another DLL, what the nearest game code passed), the path from its
 root through every pointer read, frame by frame up the call stack, named by the game's own classes and fields.
 
 ```
-EXCEPTION_ACCESS_VIOLATION at SkyrimSE.exe+4C3914: call [rax+0x380]; it tried to read 0xFFFFFFFFFFFFFFFF
-A TESObjectREFR (a placed object, a reference in a cell) in the NavMeshObstacleManager's pendingRefs list is broken:
-where its function table belongs there is not a valid address. [...]
+EXCEPTION_ACCESS_VIOLATION at SkyrimSE.exe+9EB37F: mov r10, [rdi]; it tried to read 0x000000000001
+The game tried to use an object from what OStim.dll handed the game, but found the small number 1 instead. [...]
+OStim.dll gave the game the value that failed, or passed it on, in GameAPI::GameActor::UnequipItem (GameActor.h:118).
+What to do: 1. Check that OStim.dll (the log shows version 7.5.1) is its newest build and the one made for Skyrim 1.6.1170. [...]
 ```
 
-The console prints the fault and the verdict; the HTML page holds the full path.
+The console prints the fault and the verdict; the HTML page holds the full path and every suspect.
 
-Version 0.8.0.
+Version 0.9.0.
 
 ## Use
 
@@ -73,15 +74,40 @@ argument by what the caller passed, frame by frame, until the root is a global, 
 frame it cannot pass. The stack pointer of each frame is found from the depth the kernel reports and checked against
 the return address in the log's stack, so the log's stack values and saved registers are put beside the matching steps.
 
+### The verdict
+
+`narrate.py` holds no list of known crashes. It translates each input completely and puts the answer together from the
+parts, so a crash nobody has seen before gets an answer too:
+
+- **what failed**: every exception, and every place the processor can stop at;
+- **what was found**: every 64-bit value has a kind (nothing, a small number, text, decimal numbers, a damaged address ...);
+- **where it came from**: every term the kernel can print, in the game's class and field names; a step nothing names is left out;
+- **what it points to**: the DLL that crashed or handed the game the value, the running Papyrus script, the records, models,
+  files and save that the failing code held. *Part of the crash* means it is the failing code, or supplied or holds the
+  failing value; *a lead* means the failing code was only working with it or was called by it;
+- **what to do**: steps by the sort of suspect. With no suspect, the part of the game it happened in and the mods that touch it.
+
+The unit tests feed random values, every form of kernel term and every kind of stop through it. A crash that needs its
+own rule is a gap in one of these translations: fix the translation, never add the crash or a mod's name.
+
 ## CrashExplainHooks, the SKSE plugin
 
 `plugin/` is an SKSE plugin on CommonLibSSE-NG, one DLL for SE, AE and VR (it reads no game address). At a crash it
 decodes every game function on the call stack (Zydis 4.1.0, MIT, `plugin/extern/zydis`) and writes
-`CrashExplain-hooks.txt` beside Crash Logger's log: each jmp or call in them that leads out of the game, the module it
+`CrashExplain-hooks.txt` beside Crash Logger's log (in the folder `CrashLogger.ini` names, if it names one): each jmp or call in them that leads out of the game, the module it
 reaches (through a trampoline if there is one) and its length. Vanilla code leaves the game only through its import
 table, so each such line is another DLL's hook. When the report is for the same fault as the log, the page lists the
 hooks, and a crash in changed game code names the DLL whose hook covers it. The handler only writes the file and lets
 Crash Logger run as before.
+
+It also saves `CrashExplain-memory.bin` there, once per crash address: what the registers, the stack and the game globals
+used on the call stack point to, followed outwards level by level (at most 16 MB), which addresses exist, and the other
+threads' registers and innermost stack. `snapshot.py` reads it when its registers equal the log's, and the kernel's terms
+then get real values: each place on the path shows what it held, several possible sources become the one that fits, an
+object is named from its own function table, and the verdict says whether the bad address exists, whether the place
+changed after it was read, and whether another thread held the same object. It shows the memory at the crash, not who
+damaged it earlier. The file can hold text from the game such as folder and character names, and it stays on the
+player's computer: CrashExplain sends nothing, so whoever shares a log decides whether to add it.
 
 The plugin is set up like [OpenPapyrus](https://github.com/Nightfallstorm/OpenPapyrus): it builds
 [CommonLibSSE-NG](https://github.com/alandtse/CommonLibVR/tree/ng) (the `ng` branch, with its submodules) from source and
@@ -130,11 +156,17 @@ function starts.
 - A global is named only when EffectMap's memory dump saw it hold an object; others show by rva.
 - Field names cover the classes CommonLibSSE-NG lays out; a field it does not name shows by offset. Both name sources
   are community reverse engineering and can be wrong.
-- The verdict line covers a few patterns (null, two floats, an invalid address read as a function table, a negative
-  index, a call to 0); other crashes get the steps without a verdict.
+- Only the game's own code is traced. The trace ends at the first DLL on the call stack, and also where the game's own
+  call leads to another function than the next one on the stack, or CrashExplainHooks saw a hook on that call: a DLL may
+  have changed the values in between. A hook behind a call through a pointer shows only when its DLL is on the stack.
+- A log often does not show who damaged the memory. The verdict then names only the part of the game and what to test first.
+- A DLL that handed the game a value may only have passed it on (a hook that calls the game's own function).
+- Text left over in an unused part of an active function's stack can name a file or save that has nothing to do with the crash;
+  files are therefore always a lead.
 - `--data` reads only archives of version 104 and 105 with stored names; a mesh's source ignores the order the game loads archives in when several hold it (it lists them all).
-- A crash with no game code on the call stack at all is refused, also when it is inside an SKSE plugin (17 of 426
-  logs, mostly drivers and system DLLs).
+- With no game code on the call stack (mostly crashes inside plugins and drivers) or a game version without data, the kernel
+  has nothing to trace: the verdict comes from the log alone.
+- A log whose tabs or line breaks were lost when it was pasted is read only in part.
 - The plugin scan misses plugins that find their patch site by a byte pattern, and plugins built for another game
   version (they hold that version's ID or address); a match means a plugin may patch there, not that it does.
 - A call stack is followed only through probable game frames in an unbroken run from the first one.

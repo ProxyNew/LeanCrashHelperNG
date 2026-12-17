@@ -13,7 +13,9 @@ import random  # noqa: E402
 import report  # noqa: E402
 import plugins  # noqa: E402
 import struct  # noqa: E402
+import subprocess  # noqa: E402
 import tempfile  # noqa: E402
+import threading  # noqa: E402
 
 LOG = """Skyrim SSE v1.6.1170
 CrashLoggerSSE v1-25-0-0
@@ -56,22 +58,19 @@ class Parse(unittest.TestCase):
             self.assertTrue(c.explain(c.Crash(LOG))[-1].startswith("No answer: the data for Skyrim 1.6.1170 is not installed"))
 
     @unittest.skipUnless(os.name == "nt", "the player's starter is for Windows")
-    def test_player_finds_the_newest_log_and_remembers_a_folder(self):
+    def test_the_reader_waits_for_the_game_and_takes_only_a_new_log(self):
         import player
         with tempfile.TemporaryDirectory() as d:
-            usual, other = os.path.join(d, "My Games", "Skyrim Special Edition", "SKSE"), os.path.join(d, "my [logs]")
-            for folder in (usual, os.path.join(other, "Crashlogs")):
-                os.makedirs(folder)
-            saved, log = os.path.join(d, "log-folder.txt"), os.path.join(other, "Crashlogs", "crash-2.log")
-            open(log, "w").close()
-            with mock.patch.multiple(player, documents=lambda: d, SAVED=saved), mock.patch("builtins.print"):
-                with mock.patch("builtins.input", side_effect=["C:\\nowhere", f'"{other}"']):
-                    self.assertEqual(player.find_log(), log)  # asked until a folder has logs
-                self.assertEqual(player.find_log(), log)  # remembered
-                new = os.path.join(usual, "crash-1.log")
-                open(new, "w").close()
-                os.utime(new, (2e9, 2e9))
-                self.assertEqual(player.find_log(), new)
+            folder = os.path.join(d, "my [logs]", "Crashlogs")
+            os.makedirs(folder)
+            for name, written, want in (("crash-1.log", 1, None), ("crash-2.log", 2e9, "crash-2.log")):
+                log = os.path.join(folder, name)
+                open(log, "w").close()
+                os.utime(log, (written, written))
+                game = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+                threading.Timer(0.3, game.communicate, (b"\n",)).start()
+                self.assertEqual(player.watch(game.pid, os.path.join(d, "my [logs]", ".")), want and log)
+                self.assertIsNotNone(game.wait(5))
 
     def test_trainwreck_log(self):
         x = c.Crash("SkyrimSE v1.6.1170\ntrainwreck v1.4.0\n\nUnhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x7FF800028867 My Mod.dll+0028867 A::B\n\n"

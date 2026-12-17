@@ -63,6 +63,9 @@ void add_history(const File& a_page, const File& a_log)
 	}
 	std::stable_sort(logs.begin(), logs.end(), [](auto& x, auto& y) { return x.time < y.time; });
 	const auto          this_one = read(a_log);
+	if (!this_one) {
+		return;
+	}
 	std::set<string>    sites;
 	std::vector<size_t> same;
 	for (size_t i = 0; i < logs.size(); i++) {
@@ -71,7 +74,7 @@ void add_history(const File& a_page, const File& a_log)
 			same.push_back(i);
 		}
 	}
-	if (logs.size() < 2 || same.empty()) {
+	if (same.empty() || logs.size() < 2) {
 		return;
 	}
 	const size_t first = same.front(), last = same.back();

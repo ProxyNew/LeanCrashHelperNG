@@ -12,7 +12,7 @@
 #include <cstring>
 #include <initializer_list>
 
-#include <Zydis.h>
+#include <Zydis/Zydis.h>
 
 namespace
 {
@@ -206,7 +206,7 @@ namespace
 	// stack of the thread that crashed, above everything the handlers push, until the handling ends.
 	bool StillHandled(const EXCEPTION_POINTERS* e)
 	{
-		if (!g_lastThread)
+		if (!g_lastThread || GetTickCount64() - g_lastTick > 60000)
 			return false;
 		uintptr_t sp = e->ContextRecord->Rsp;
 		if (g_lastThread != GetCurrentThreadId()) {
@@ -222,8 +222,9 @@ namespace
 			}
 			CloseHandle(thread);
 		}
-		const uintptr_t at = reinterpret_cast<uintptr_t>(g_lastRecord);
-		return sp < at && at - sp < 0x100000 && Readable(at, sizeof g_last) && !memcmp(g_lastRecord, &g_last, sizeof g_last);
+		const uintptr_t  at = reinterpret_cast<uintptr_t>(g_lastRecord);
+		EXCEPTION_RECORD now;  // copied by Windows: the thread may end meanwhile and take its stack with it
+		return sp < at && at - sp < 0x100000 && ReadProcessMemory(GetCurrentProcess(), g_lastRecord, &now, sizeof now, nullptr) && !memcmp(&now, &g_last, sizeof now);
 	}
 
 	void Report(const EXCEPTION_POINTERS* e)

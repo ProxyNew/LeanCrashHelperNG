@@ -72,8 +72,7 @@ def main():
         f.write(read("LICENSE"))
         notices = [(os.path.basename(os.path.dirname(n)), read(n)) for n in sorted(glob.glob(os.path.join(glob.escape(made), "vcpkg_installed", "*", "share", "*", "copyright")))]
         lib = re.search(r'CLIB_PATH "([^"]+)"', read("plugin", "local-env.cmake").decode())[1]
-        notices += [("CommonLibSSE-NG (GPL-3.0, the licence above), https://github.com/alandtse/CommonLibVR", read(lib, "EXCEPTIONS.md") + b"\n" + read(lib, "licenses", "LICENSE-MIT.txt")),
-                    ("Zydis", read("plugin", "extern", "zydis", "Zydis.h").split(b"*/")[0])]
+        notices += [("CommonLibSSE-NG (GPL-3.0, the licence above), https://github.com/alandtse/CommonLibVR", read(lib, "EXCEPTIONS.md") + b"\n" + read(lib, "licenses", "LICENSE-MIT.txt"))]
         for name, text in notices:
             if name not in ("vcpkg-cmake", "vcpkg-cmake-config"):  # only used to build
                 f.write(f"\n\n{'-' * 40} {name}\n\n".encode() + text)

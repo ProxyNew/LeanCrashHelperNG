@@ -70,10 +70,7 @@ foreach(_third_party_target ${CommonLibName} commonlib-shared)
 	endif()
 endforeach()
 
-# Zydis 4.1.0 (MIT, extern/zydis), the amalgamated decoder. C code, outside the presets' C++ flags
-add_library(zydis OBJECT extern/zydis/Zydis.c)
-target_compile_definitions(zydis PUBLIC ZYDIS_STATIC_BUILD)
-target_include_directories(zydis SYSTEM PUBLIC extern/zydis)
+find_package(zydis CONFIG REQUIRED)
 
 set_source_files_properties(src/Hooks.cpp PROPERTIES COMPILE_DEFINITIONS PLUGIN_VERSION="${PROJECT_VERSION}")
 
@@ -111,7 +108,7 @@ target_link_libraries(
 	${PROJECT_NAME}
 	PRIVATE
 		${CommonLibName}::${CommonLibName}
-		zydis
+		Zydis::Zydis
 )
 
 target_precompile_headers(

@@ -144,5 +144,15 @@ int main()
 	                (strstr(text, "KERNEL32.DLL+") || strstr(text, "kernel32.dll+") || strstr(text, "KERNELBASE.dll+"));
 	if (!ok)
 		return puts("FAIL: the report does not name both hooks"), 1;
-	return CheckSnapshot(wmemory);
+	// Registers just below the top of the address space: saving what is around them must end there, not go on from address 0
+	CONTEXT          c{};
+	EXCEPTION_RECORD x{ .ExceptionCode = EXCEPTION_ILLEGAL_INSTRUCTION, .ExceptionAddress = &c };
+	for (int i = 0; i < 17; ++i) (&c.Rax)[i] = static_cast<DWORD64>(-1100);
+	EXCEPTION_POINTERS both{ &x, &c };
+	const int          result = CheckSnapshot(wmemory);
+	const ULONGLONG    start = GetTickCount64();
+	snapshot::Write(&both);
+	if (GetTickCount64() - start > 3000)
+		return printf("FAIL: a snapshot took %llu ms\n", GetTickCount64() - start), 1;
+	return result;
 }

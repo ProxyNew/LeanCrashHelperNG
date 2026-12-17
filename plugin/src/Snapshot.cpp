@@ -39,6 +39,7 @@ namespace
 	size_t    g_nRoots, g_nDone, g_nBlocks, g_nRegions;
 	Work*     g_w;
 	HANDLE    g_file;
+	ULONGLONG g_until;  // saving memory stops then with what it has: the game stands still meanwhile
 
 	bool Copy(uint64_t from, void* to, size_t n)
 	{
@@ -80,7 +81,9 @@ namespace
 
 	void Save(uint64_t p, size_t n)
 	{
-		for (uint64_t b = p & ~(kBlock - 1); b < p + n && g_nBlocks < kBlocks; b += kBlock) {
+		if (p >> 47)  // no address of a program; near the top, b would wrap to 0 and walk all of memory
+			return;
+		for (uint64_t b = p & ~(kBlock - 1); b < p + n && g_nBlocks < kBlocks && GetTickCount64() < g_until; b += kBlock) {
 			size_t slot = (b / kBlock * 0x9E3779B97F4A7C15ull) >> 47;  // the top 17 bits: kSlots
 			while (g_w->seen[slot] && g_w->seen[slot] != b) slot = (slot + 1) % kSlots;
 			if (g_w->seen[slot] || !Data(b) || !Copy(b, g_w->data[g_nBlocks], kBlock))
@@ -160,11 +163,11 @@ namespace snapshot
 			MapMemory();
 			Section("MAPS", g_nRegions * sizeof(Region), 0);
 			Bytes(g_w->regions, g_nRegions * sizeof(Region));
-			g_nBlocks = 0;
+			g_nBlocks = 0, g_until = GetTickCount64() + 500;
 			for (int i = 0; i < kRegs; ++i) Save((&c.Rax)[i] - kBlock, kBlock * 5);  // also what lies just before a pointer
 			Save(c.Rsp, kStack);
 			for (size_t i = 0; i < roots; ++i) Save(g_roots[i], 8);
-			for (size_t i = 0; i < g_nBlocks && g_nBlocks < kBlocks; ++i) {  // g_nBlocks grows: level by level outwards
+			for (size_t i = 0; i < g_nBlocks && g_nBlocks < kBlocks && GetTickCount64() < g_until; ++i) {  // g_nBlocks grows: level by level outwards
 				for (size_t k = 0; k < kBlock; k += 8) {
 					const uint64_t v = *reinterpret_cast<const uint64_t*>(g_w->data[i] + k);
 					if (!(v & 7) && Data(v))

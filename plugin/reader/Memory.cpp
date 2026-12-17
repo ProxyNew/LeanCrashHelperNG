@@ -50,6 +50,9 @@ Memory::Memory(const string& a_data)
 		} else if (tag == "THRD") {
 			threads.push_back(registers(a_data, at));
 		} else if (tag == "BLKS") {
+			if (value != size / (8 + BLOCK)) {
+				throw std::runtime_error("the memory file is damaged");
+			}
 			for (u64 i = 0; i < value; i++) {
 				blocks[number<u64>(a_data, at + 8 * i)] = a_data.substr(at + 8 * value + BLOCK * i, BLOCK);
 			}

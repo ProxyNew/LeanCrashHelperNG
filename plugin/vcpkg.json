@@ -36,6 +36,7 @@
       "features": [
         "jit"
       ]
-    }
+    },
+    "zydis"
   ]
 }

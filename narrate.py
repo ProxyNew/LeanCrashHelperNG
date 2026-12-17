@@ -178,7 +178,7 @@ def record(raw):
     if not (fid or mesh) or fid and int(fid, 16) in (0x7, 0x14):  # the player is on every stack
         return None
     return {"type": whole(raw), "name": get("Name") or get("Full Name") or get("Name", base) or get("EditorID"), "id": fid, "chain": chain,
-            "base": base and get("FormID", base) and (get("FormID", base), plugins(base)), "mesh": mesh and mesh[1], "broken": whole(raw) == "TESObjectREFR" and "Object Reference: None" in d}
+            "deleted": any(x.startswith("Flags:") and "kDeleted" in x for x in d), "base": base and get("FormID", base) and (get("FormID", base), plugins(base)), "mesh": mesh and mesh[1], "broken": whole(raw) == "TESObjectREFR" and "Object Reference: None" in d}
 
 
 def version_of(crash, dll):
@@ -188,7 +188,7 @@ def version_of(crash, dll):
 
 def source(crash, index):
     """The plugin function and source line Crash Logger printed for a call-stack frame, or ''."""
-    m = re.search(rf"^\s*\[\s*{index}\](?:\[[PS]\])?\s[^|\n]*\|\s*(\S.*?):(\d+) (.+?)\s*$", crash.text, re.M)
+    m = re.search(rf"^\s*\[\s*{index}\s*\](?:\[[PS]\])?\s[^|\n]*\|\s*(\S.*?):(\d+) (.+?)\s*$", crash.text, re.M)
     if not m:
         return ""
     f = re.search(r"([A-Za-z_~][\w:~]*(?:::[\w~]+)+)\(", m[3]) or re.match(r"\?([\w@]+?)@@", m[3])
@@ -246,6 +246,7 @@ def file_steps(name):
 def describe(r):
     out = a(named(r["type"])) if r["type"] else "a model"
     out += f' "{e(r["name"])}"' if r["name"] else ""
+    out += " that was already marked as deleted" if r["deleted"] else ""
     out += f" ({r['id']}" + (f", as {e(r['chain'][-1])} sets it up" if r["chain"] else "") + ")" if r["id"] else ""
     if r["base"] and r["base"][1] and r["base"][1][-1].lower() not in VANILLA:
         out += f", made from {r['base'][0]}, as {e(r['base'][1][-1])} sets it up"
@@ -367,7 +368,9 @@ def operand(crash, items):
     held = lambda r: crash.regs[r][0] if r in crash.regs else None
     for r, role in ops:
         v = held(r)
-        if role == "index" and v is not None and (v >= 0x1000000):
+        table = next((held(x) for x, kind_ in ops if kind_ != "index"), None)  # one inside the game's file is a sound address
+        fixed = table is not None and crash.base and crash.base <= table < crash.base + 0x4000000
+        if role == "index" and v is not None and v >= (0x10000 if fixed else 0x1000000):
             return next((i for i in items if i["reg"] == r), None), "index", v
     for r, role in ops:
         if role != "index" and held(r) is not None:
@@ -382,7 +385,7 @@ def fault(crash, items, frames, names):
     fn = lambda n: names and names.function(frames[n]["f"], frames[n]["id"])
     if crash.thrower:
         said = next((m[1] for x in list(crash.regs.values()) + [x for _, x in sorted(crash.stack.items())]
-                     for m in [re.search(r'\(char\*\) "([^"]*(?:error|exception|fail|invalid|cannot)[^"]*)"', x[1] or "", re.I)] if m), None)
+                     for m in [re.search(r'\(char\*\) "(?=[^"]* )([^"]*(?:error|exception|fail|invalid|cannot|violation)[^"]*)"', x[1] or "", re.I)] if m), None)
         return (f"<b>{e(crash.thrower)}</b> reported an error (a C++ exception) that nothing handled, so the game closed."
                 + (f" An error text in memory at the crash: <q>{e(said[:200])}</q>." if said else ""))
     if getattr(crash, "patched", None):
@@ -396,7 +399,7 @@ def fault(crash, items, frames, names):
                 f"example), and that code tried to {e(crash.access[0])} memory that is not there.")
     if crash.module is None or getattr(crash, "in_data", False) or (crash.insn or "").startswith("int3"):
         what = kind(crash.offset, crash)[1]
-        what = "its own data, not code" if crash.module else what
+        what = ("its own data, not code" if getattr(crash, "in_data", False) else "the empty space between two of its functions") if crash.module else what
         by = f", called from {fn(0)}" if frames and fn(0) else ""
         return (f"The game tried to run code where there is none{by}: a function pointer led to {e(what)}. An object's function "
                 f"table was damaged, or the object is gone.")
@@ -405,7 +408,7 @@ def fault(crash, items, frames, names):
         return (f"The crash is in the memory allocator {place}, which is rarely at fault itself: it was given a bad pointer, or its "
                 "records were damaged earlier by code that wrote past the end of its memory.")
     stop = EXCEPTIONS.get(crash.exception)
-    if v is None and crash.exception != "EXCEPTION_ACCESS_VIOLATION":
+    if stop or v is None and crash.exception != "EXCEPTION_ACCESS_VIOLATION":
         return f"{place[0].upper() + place[1:]} " + (stop or f"stopped with the error {e(crash.exception)}") + "."
     if v is None:  # no register to show: the address it tried, when the log has it
         arg = next((i for i in items if i["role"] == "argument" and i["path"] and last_live(i) is not None
@@ -413,7 +416,12 @@ def fault(crash, items, frames, names):
         if arg is None and not crash.access:
             return f"{place[0].upper() + place[1:]} used memory that is not there; the log does not show which value led it there."
         it, role, v = arg, "argument", last_live(arg) if arg else int(crash.access[1], 16)
+    if it and it["w"] and it["w"][0] == "at" and it["w"][2] and it["w"][2] == v:
+        v = 0  # the place of a field in an object that is not there
     sort, what, means = kind(v, crash)
+    if re.match(r"(call|jmp) (qword ptr )?\[", crash.insn or "") and sort == "gone" and crash.access and int(crash.access[1], 16) == (1 << 64) - 1:
+        # this report means an impossible address: the object was read, and what it holds as its function is none
+        what, means = "one whose function table holds no valid address", "The object was probably already deleted, or it is an object of another kind"
     if crash.access and int(crash.access[1], 16) == (1 << 64) - 1 and "xmm" in (crash.insn or "") and v < 1 << 47 and v % 16:
         # the processor refuses an address this instruction cannot use, and Windows then reports a read of all ones
         what, means = f"an address that is not a multiple of 16 ({v:#x})", "This instruction needs one, so the code was given the address of something else, or a damaged one"
@@ -512,8 +520,8 @@ def mistaken(it, names):
     f = cls and names.field(cls, p[2])
     if not f:
         return None
-    if f[0] in MEANING and it["raw"] and it["raw"][0] == 0:
-        return f"Here that means {MEANING[f[0]]}."
+    if f[0] in MEANING and it["raw"] and it["raw"][0] in (0, it["w"][2]):
+        return "Here that means the game had not loaded its own records yet, or could not." if cls == "PlayerCharacter" else f"Here that means {MEANING[f[0]]}."
     if f[2] not in ("ptr", "smartptr") and not gamenames.array_elem(f[1]) and not names.parts(cls) and it["raw"] and it["raw"][0]:
         return f"In {a(named(cls))} that place holds {e(f[1])}, not an object, so the code is treating it as a type it is not."
     return None
@@ -555,6 +563,9 @@ def tell(crash, items, frames, names):
         steps = [f"Check that every SKSE plugin is the build for Skyrim {crash.version}, starting with any you added or updated last. Installing "
                  "the LEANCrashHelper plugin names the DLL at the next crash."] + steps
     area = gamenames.system([names.function(f["f"], f["id"]) for f in frames]) if names else None
+    if not steps and re.search(r"Total: 0\b", c.section(crash.text, "PLUGINS")):
+        steps = ["The game had no plugin file loaded when it crashed, not even Skyrim.esm. If it crashes this way at every start, check in your mod "
+                 "manager that the load order is there and no plugin misses a master, then turn off the mods with SKSE DLLs you added last."]
     if not steps:
         far = [s for s in who if s.strength == "far"]
         test = ([f"These mods' DLLs were active when it crashed: {', '.join('<b>' + e(s.name) + '</b>' for s in far if s.sort == 'dll')}. "

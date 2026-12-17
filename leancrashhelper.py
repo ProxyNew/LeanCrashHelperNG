@@ -33,11 +33,31 @@ ARGS = ["rcx", "rdx", "r8", "r9"]
 
 # ---------------------------------------------------------------- the crash log
 
+def as_crash_logger(text):
+    """A log of the crash logger trainwreck laid out the way Crash Logger does it; any other text as it is."""
+    if not re.search(r"^trainwreck v", text, re.M):
+        return text
+    text = re.sub(r"\n(?:[ \t\r]*\n)+", "\n", text)  # pasted logs can have every line end twice
+    text = re.sub(r"^(?: {4})+", lambda m: "\t" * (len(m[0]) // 4), text.replace("\r", ""), flags=re.M)
+    text = text.replace("SCRIPT EXTENDER PLUGINS:", "SKSE PLUGINS:")
+    text = re.sub(r"^\t(\S.*)\n\t\tAddress: (0x\w+)", r"\t\1 \2", text, flags=re.M)
+
+    def frame(m):  # the frame, its function; then its source line, and its instruction as MASM writes it
+        insn = re.sub(r"\b0*([0-9A-F]+)h\b", r"0x\1", re.sub(r",(?=\S)", ", ", m[4] or ""))
+        return f"{m[1]}\t{insn}" + (f" |  {m[3]} {m[2]}" if m[3] else "") + "\n"
+    text = re.sub(r"^(\t\[\d+ *\] 0x\w+ +\S[^\n]*?\+[0-9A-F]+)(?: (.*))?\n(?:\t\t\[(.+)\]\n)?(?:\t\t(.+)\n)?", frame, text, flags=re.M)
+    first = re.search(r"^\t\[0 *\] (0x\w+) [^\t\n]*\t([^|\n]*)", text, re.M)
+    return re.sub(rf"^(Unhandled exception .*at {first[1]} \S[^\n]*?\+[0-9A-F]+).*$", lambda m: f"{m[1]}\t{first[2].strip()}", text, flags=re.M) if first else text
+
+
+LOGGER = re.compile(r"(?i)^(crashlogger\w*|trainwreck)\.dll$")
+
+
 class Crash:
     def __init__(self, text):
-        self.text = text
+        self.text = text = as_crash_logger(text)
         self.memory = None  # snapshot.Snapshot, when the plugin saved one
-        v = re.search(r"^\w?Skyrim (SSE|VR) v([\d.]+)", text, re.M)  # one log has a stray letter in front
+        v = re.search(r"^.?Skyrim ?(SE|SSE|VR) v([\d.]+)", text, re.M)  # some pasted logs have a stray character in front
         self.version = v[2] if v else None
         self.game = "SkyrimVR.exe" if v and v[1] == "VR" else "SkyrimSE.exe"
         m = re.search(r'^Unhandled exception (?:"([^"]+)" )?at 0x([0-9A-Fa-f]+)(?: (\S[^\t|]*?\.(?i:dll|exe))\+([0-9A-Fa-f]+))?[ \t]*(.*)$', text, re.M)
@@ -49,14 +69,16 @@ class Crash:
         p = dict(re.findall(r"^\s*Parameter\[(\d)\]: 0x([0-9A-Fa-f]+)", text, re.M))
         self.thrower = None
         if int(p.get("0", "0"), 16) == 0x19930520 and "3" in p:
-            mods = re.findall(r"^\t(.+?)\s+0x([0-9A-Fa-f]+)\s*$", section(text, "MODULES"), re.M)
-            self.thrower = next((n for n, b in mods if int(b, 16) == int(p["3"], 16)), "an unknown module")
+            mods = [(n, int(b, 16)) for n, b in re.findall(r"^\t(.+?)\s+0x([0-9A-Fa-f]+)\s*$", section(text, "MODULES"), re.M)]
+            mods += [(n, int(a, 16) - int(o, 16)) for a, n, o in  # a log cut short has no module list, but places in the modules
+                     re.findall(r"0x([0-9A-Fa-f]+)[ \t]+(?:\(void\* -> )?(\S[^\t\n|>]*?\.(?i:dll|exe))\+([0-9A-Fa-f]+)", text)]
+            self.thrower = next((n for n, b in mods if b == int(p["3"], 16)), "an unknown module")
         m = re.search(r"^Access Violation: Tried to (\w+) memory at (0x[0-9A-Fa-f]+)", text, re.M)
         self.access = (m[1], m[2]) if m else None
         self.frames = []  # (index, probable, module, offset)
         self.base = None  # where the game's image is loaded
         stack = section(text, "CALL STACK") or section(text, "PROBABLE CALL STACK")  # older versions: probable frames only
-        for m in re.finditer(r"^\s*\[\s*(\d+)\](?:\[([PS])\])?[ \t]+(0x[0-9A-Fa-f]+)[ \t]+(\S[^\t\n|]*?\.(?i:dll|exe))\+([0-9A-Fa-f]+)(?: -> (\d+)\+)?", stack, re.M):
+        for m in re.finditer(r"^\s*\[\s*(\d+)\s*\](?:\[([PS])\])?[ \t]+(0x[0-9A-Fa-f]+)[ \t]+(\S[^\t\n|]*?\.(?i:dll|exe))\+([0-9A-Fa-f]+)(?: -> (\d+)\+)?", stack, re.M):
             self.frames.append((int(m[1]), m[2] != "S", m[4], int(m[5], 16), m[6]))
             if m[4] == self.game:
                 self.base = int(m[3], 16) - int(m[5], 16)
@@ -69,6 +91,12 @@ class Crash:
         self.stack = {}  # offset from rsp: (value, what the log says, detail)
         for off, value, rest, detail in entries(section(text, "STACK"), r"\[RSP\+([0-9A-F]+)\s*\]"):
             self.stack[int(off, 16)] = (value, rest, detail)
+        if self.frames and LOGGER.match(self.frames[0][2]):  # the logger lost the crash and lists its own work on it
+            self.frames = [f for f in self.frames if not (LOGGER.match(f[2]) or re.match(r"(?i)(kernelbase|kernel32|ntdll)\.dll$", f[2]))]
+            m = re.match(r"\(void\* -> (\S.*?\.(?i:dll|exe))\+([0-9A-Fa-f]+)", self.stack[0][1]) if 0 in self.stack else None
+            if m and self.module is None:  # a call to a bad address leaves the caller's return address on top of the stack
+                self.frames.insert(0, (0, True, m[1], int(m[2], 16), None))
+                self.base = self.stack[0][0] - int(m[2], 16) if m[1] == self.game else self.base
 
 
 def section(text, title):

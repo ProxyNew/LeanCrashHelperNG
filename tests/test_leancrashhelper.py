@@ -73,6 +73,26 @@ class Parse(unittest.TestCase):
                 os.utime(new, (2e9, 2e9))
                 self.assertEqual(player.find_log(), new)
 
+    def test_trainwreck_log(self):
+        x = c.Crash("SkyrimSE v1.6.1170\ntrainwreck v1.4.0\n\nUnhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x7FF800028867 My Mod.dll+0028867 A::B\n\n"
+                    "PROBABLE CALL STACK:\n    [0 ] 0x7FF800028867 My Mod.dll+0028867 A::B\n        [C:\\src\\A.cpp:12]\n        cmp byte ptr [rsi+1Ah],4Eh\n"
+                    "    [1 ] 0x7FF765A50DBD     SkyrimSE.exe+0CD0DBD\n        nop\n\nREGISTERS:\n    RSI 0x0                (size_t)\n\n"
+                    "MODULES:\n    My Mod.dll\n        Address: 0x7FF800000000\n\nSCRIPT EXTENDER PLUGINS:\n    My Mod.dll      v1.2.3\n")
+        self.assertEqual((x.version, x.module, x.offset, x.insn), ("1.6.1170", "My Mod.dll", 0x28867, "cmp byte ptr [rsi+0x1A], 0x4E"))
+        self.assertEqual([f[2:4] for f in x.frames], [("My Mod.dll", 0x28867), ("SkyrimSE.exe", 0xCD0DBD)])
+        self.assertEqual((x.regs["rsi"][0], narrate.source(x, 0), narrate.version_of(x, "My Mod.dll")), (0, "A.cpp:12", " 1.2.3"))
+        self.assertIn("nothing there (null)", narrate.fault(x, [], [], None))
+
+    def test_the_loggers_own_frames_are_not_the_caller(self):
+        x = c.Crash("Skyrim SSE v1.6.1170\n\nUnhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x000000000000\n\nPROBABLE CALL STACK:\n"
+                    "\t[0] 0x7FF925EB9B1F CrashLogger.dll+0099B1F\tnop\n\t[1] 0x7FF9B1196B6C KERNELBASE.dll+0156B6C\n\t[2] 0x7FF9B3A3861D ntdll.dll+00A861D\n\n"
+                    "STACK:\n\t[RSP+0  ] 0x7FF7EBE145A8     (void* -> SkyrimSE.exe+11845A8\ttest al, al)\n")
+        self.assertEqual((x.frames, x.base), ([(0, True, "SkyrimSE.exe", 0x11845A8, None)], 0x7FF7EAC90000))
+
+    def test_a_division_is_not_a_bad_address(self):
+        x = c.Crash(LOG.replace("EXCEPTION_ACCESS_VIOLATION", "EXCEPTION_INT_DIVIDE_BY_ZERO").replace("mov rcx, [rcx+rbp*8]", "div [rcx+0xA0]"))
+        self.assertEqual(narrate.fault(x, [], [], None), "The game divided a number by zero.")
+
     def test_index(self):
         import lzma
         import gameindex

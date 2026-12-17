@@ -244,7 +244,7 @@ def file_steps(name):
 
 
 def describe(r):
-    out = a(named(r["type"])) if r["type"] else "a model"
+    out = a(named(r["type"])) if r["type"] else "a model" if r["mesh"] else "an object"
     out += f' "{e(r["name"])}"' if r["name"] else ""
     out += " that was already marked as deleted" if r["deleted"] else ""
     out += f" ({r['id']}" + (f", as {e(r['chain'][-1])} sets it up" if r["chain"] else "") + ")" if r["id"] else ""
@@ -287,7 +287,7 @@ def own_stack(crash, frames):
 
 def files(raws):
     """Names of game files among the text values, nearest first."""
-    texts = [m[1] for x in raws for m in [re.search(r'\(char\*\) "([^"]*)"', x[1] or "")] if m and len(m[1]) < 200]
+    texts = [m[1] for x in raws for m in [re.search(r'\(char\*\) "([^"]*)"', x[1] or "")] if m and len(m[1]) < 200 and x[0] & 0xFFFFFFFF > 0xFFFF]  # else a pointer half overwritten by a small number
     part = lambda t, m: m.start() and t[m.start() - 1] in "\\/" and not re.search(r"[\\/]", m[1])  # only the end of a longer path
     return list(dict.fromkeys(m[1].strip() for t in texts for m in [ASSET.search(t)] if m and not part(t, m) and not re.search(r"(?i)skyrim(prefs|custom|vr)?\.ini$", m[1])))
 
@@ -315,9 +315,10 @@ def suspects(crash, frames, items, names):
     reach = 3  # how many frames out still counts as near; all of a crashing mod's own
     if is_mod(crash.module, crash):
         reach = max(3, next((i for i, f in enumerate(probable) if f[2] != crash.module), len(probable)))
-    slot = re.search(r"-> (\S.*?\.dll)\+", crash.stack[0][1]) if crash.module is None and 0 in crash.stack else None
+    slot = re.search(r"-> (\S.*?\.dll)\+", crash.stack[0][1]) if (crash.module is None or len(probable) == 1) and 0 in crash.stack else None
     if slot and is_mod(slot[1], crash):  # a call to a bad address: the caller's return address is on top of the stack
-        add("direct", "dll", slot[1], "made the call that crashed", dll_steps(crash, slot[1]))
+        add("direct" if crash.module is None else "near", "dll", slot[1], "made the call that crashed" if crash.module is None else
+            "has its address on top of the stack, so it probably called the code that crashed", dll_steps(crash, slot[1]))
     if k is not None:
         f, gave = probable[k], any(handed(crash, frames, it) == probable[k][2] for it in items if it["role"] != "argument")
         where = source(crash, f[0])
@@ -355,6 +356,9 @@ def suspects(crash, frames, items, names):
             if len(out) < 3:
                 where = source(crash, f[0])
                 add("far", "dll", f[2], "was further out on the call stack" + (f", in {e(where)}" if where else ""), [])
+        between = own_stack(crash, next((i for i, f in enumerate(probable) if f[2] != crash.game), len(probable)) - 1)  # among the game's own calls
+        for r in [r for r in map(record, between) if r and r["deleted"]][:1]:
+            add("far", "record", r["name"] or r["id"], f"was still in use by the calls that crashed: {describe(r)}", [])
         for name in files(x for _, x in sorted(crash.stack.items()))[:1]:
             add("far", "file", name, "is a file name further out on the stack", file_steps(name))
     return sorted(out, key=lambda x: ("direct", "near", "far").index(x.strength))
@@ -419,8 +423,9 @@ def fault(crash, items, frames, names):
     if it and it["w"] and it["w"][0] == "at" and it["w"][2] and it["w"][2] == v:
         v = 0  # the place of a field in an object that is not there
     sort, what, means = kind(v, crash)
-    if re.match(r"(call|jmp) (qword ptr )?\[", crash.insn or "") and sort == "gone" and crash.access and int(crash.access[1], 16) == (1 << 64) - 1:
-        # this report means an impossible address: the object was read, and what it holds as its function is none
+    if re.match(r"(call|jmp) (qword ptr )?\[", crash.insn or "") and sort == "gone" and (
+            crash.access and int(crash.access[1], 16) == (1 << 64) - 1 or it and it["raw"] and it["raw"][2]):
+        # a read of all ones means an impossible address, and an object the log describes was there: what it holds as its function is none
         what, means = "one whose function table holds no valid address", "The object was probably already deleted, or it is an object of another kind"
     if crash.access and int(crash.access[1], 16) == (1 << 64) - 1 and "xmm" in (crash.insn or "") and v < 1 << 47 and v % 16:
         # the processor refuses an address this instruction cannot use, and Windows then reports a read of all ones
@@ -583,6 +588,8 @@ def short(what, who, steps):
     s = what + "".join(f" <b>{e(x.name)}</b> {x.why}" + (" (a lead, not proof)." if x.strength == "near" else ".")
                        for x in lead if e(x.name) not in what or ", in " in x.why)
     if not lead:
-        far = next((x for x in who if x.strength == "far" and x.sort == "dll"), None)
-        s += f" The closest mod on the call stack is <b>{e(far.name)}</b>{far.why.removeprefix('was further out on the call stack')}: a place to start, not proof." if far else " The log does not tie it to one mod."
+        far = [x for x in who if x.strength == "far"]
+        outer = [x for x in far if x.why.startswith("was further out")]
+        s += (f" The closest mod on the call stack is <b>{e(outer[0].name)}</b>{outer[0].why.removeprefix('was further out on the call stack')}: a place to start, not proof."
+              if outer else "") + "".join(f" <b>{e(x.name)}</b> {x.why} (a weak lead)." for x in far if x not in outer) or " The log does not tie it to one mod."
     return s + " <b>What to do:</b> " + " ".join(f"{i}. {x}" for i, x in enumerate(steps, 1))

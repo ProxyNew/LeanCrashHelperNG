@@ -286,7 +286,7 @@ class Memory(unittest.TestCase):
 
     def test_file_names(self):
         import narrate
-        self.assertEqual(narrate.files([(1, r'(char*) "meshes\armor\[elle]maid\dress shiny.tri"', []), (1, r'(char*) "\4.hkx"', [])]),
+        self.assertEqual(narrate.files([(0x10000001, r'(char*) "meshes\armor\[elle]maid\dress shiny.tri"', []), (0x10000001, r'(char*) "\4.hkx"', [])]),
                          [r"meshes\armor\[elle]maid\dress shiny.tri"])
 
     def test_another_object_in_the_place_is_told_and_not_suspected(self):

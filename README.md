@@ -19,7 +19,7 @@ Version 0.9.0.
 ## Use
 
 ```
-python -I leancrashhelper.py <crash log> --exe <unpacked game executable> [--html <page.html> [--data <Skyrim>\Data]]
+python -I leancrashhelper.py <crash log> [--html <page.html> [--data <Skyrim>\Data]]
 ```
 
 `--html` also writes the explanation for a person as one page, in the game's and a modder's terms: a one-line verdict
@@ -47,10 +47,17 @@ The names need two tables in `cache/`, neither shipped here:
 - `skyrimae.rename`: the Address Library Database's community function names (no stated licence), downloaded on the
   first `--html` run.
 
-`--exe` may be given once per version, or left out when `LEANCRASHHELPER_EXE` lists the executables (separated by `;` on
-Windows); the one whose timestamp and size match the log's version is used. A Steam executable must be the unpacked one
-(it is encrypted on disk; Steamless unpacks it); the GOG one is read as it is. The first log of a version checks that
-whole game once (a few minutes) and keeps every fact in `cache/<version>/`; each log after that takes about a second.
+What the kernel says of the game's code is worked out beforehand, once per game version, into
+`cache/<version>/index.bin` (about 23 MB, no game code in it): the state at every memory access and call, where each
+instruction starts, and the class of every function table. A log of a version without its index is explained from the
+log alone, and the console says so. To build one (about 8 minutes, plus a few for the version's facts the first time):
+
+```
+python -I gameindex.py <version> <unpacked game executable>
+```
+
+A Steam executable must be the unpacked one (it is encrypted on disk; Steamless unpacks it); the GOG one is read as it
+is. One whose timestamp and size are not the version's is refused.
 
 Build the kernel first: `cd kernel` and `cargo build --release`.
 
@@ -127,10 +134,10 @@ checks the report names both and where they lead. After adding or removing a sou
 
 ## The kernel copy
 
-`kernel/` is EffectMap's `rust/` at commit 19345f2 (branch `work/rules`), with three additions that change no rule:
-the fact types derive serde; `effectkernel all ... save=<file>` writes every fact as the kernel holds it; and
+`kernel/` is EffectMap's `rust/` at commit 19345f2 (branch `work/rules`), with four additions that change no rule:
+the fact types derive serde; `effectkernel all ... save=<file>` writes every fact as the kernel holds it;
 `effectkernel at <exe> <saved facts> show=... at=... [loose]` answers for a few functions with the saved facts for their
-callees. `loose` takes a direct call of a function with no fact as a call of a function not known here (the kernel's
+callees; and `effectkernel index` does that, always `loose`, for every function and prints its instructions. `loose` takes a direct call of a function with no fact as a call of a function not known here (the kernel's
 existing rule for a called pointer), so the walk goes on past it; the report lists those functions. Checked: the
 kernel's 458 cases pass, a whole-game run gives 158,162 facts, and 500 functions checked again from the
 saved file give the same text.
@@ -143,7 +150,7 @@ function starts.
 - The plugin sees only hooks that branch out of the game, in game functions on the call stack; changed bytes
   of another kind, vtable swaps and hooks elsewhere are not listed. An exception that some code handles over and over
   rewrites the report (once per address per two seconds), so a handled exception right before the crash can replace it.
-- Only the six versions above; a log of another is refused, and so is one whose unpacked executable is not given.
+- Only the six versions above; a log of another is explained from the log alone.
 - 1.6.1170 is the reference. The other versions' function starts are their own `.pdata` functions (less the chained
   pieces of split functions) plus 1.6.1170's carried by Address Library ID; their axioms and names are 1.6.1170's
   carried the same way (SE and VR through a matcher's AE-to-SE table). SE and VR have about a third fewer starts, so a

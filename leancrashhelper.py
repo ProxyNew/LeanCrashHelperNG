@@ -1,23 +1,21 @@
-"""Explain a Crash Logger SSE log of Skyrim SE 1.6.1170 with the EffectMap kernel.
+"""Explain a Crash Logger SSE log of Skyrim with what the EffectMap kernel found in the game's code.
 
-    python -I leancrashhelper.py <crash log> [--exe <unpacked SkyrimSE.exe>]
+    python -I leancrashhelper.py <crash log> [--html <page>]
 
-The exe defaults to the environment variable LEANCRASHHELPER_EXE. The kernel (kernel/, built with cargo) works out what
-every register held at the faulting instruction and at each call of the call stack, in terms of the function's own
-arguments; this tool joins those statements frame by frame into a path from the bad value back to where it came from,
-and puts the live values and types from the log beside them.
+The kernel works out what every register holds at each memory access and call of the game, in terms of the function's own
+arguments (gameindex.py keeps its answers per game version); this tool joins those statements frame by frame into a path
+from the bad value back to where it came from, and puts the live values and types from the log beside them.
 """
 import argparse
 import bisect
 import os
 import re
-import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)  # -I leaves the script folder off the path; report.py and gamenames.py live here
-KERNEL = os.path.join(HERE, "kernel", "target", "release", "effectkernel.exe" if os.name == "nt" else "effectkernel")
-# the versions with data: the game's functions and axioms in data/, every fact of the game in cache/<version>/ (build())
+sys.path.insert(0, HERE)  # -I leaves the script folder off the path; the other modules live here
+import gameindex  # noqa: E402
+# the versions with data: the game's functions and axioms in data/, the kernel's answers in cache/<version>/index.bin
 VERSIONS = ("1.6.1170", "1.6.1179", "1.6.640", "1.7.104", "1.5.97", "1.4.15")
 
 
@@ -29,35 +27,6 @@ def cache(version, name="facts.bin"):
     return os.path.join(HERE, "cache", version, name)
 
 
-def image_id(path):
-    """(timestamp, image size) of an executable, as the axioms file's image line names them."""
-    with open(path, "rb") as f:
-        head = f.read(4096)
-    pe = int.from_bytes(head[0x3C:0x40], "little")
-    return int.from_bytes(head[pe + 8:pe + 12], "little"), int.from_bytes(head[pe + 80:pe + 84], "little")
-
-
-def in_code(path, rva):
-    """Whether rva lies in an executable section of the image."""
-    with open(path, "rb") as f:
-        head = f.read(4096)
-    pe = int.from_bytes(head[0x3C:0x40], "little")
-    n, opt = int.from_bytes(head[pe + 6:pe + 8], "little"), int.from_bytes(head[pe + 20:pe + 22], "little")
-    for i in range(n):
-        s = pe + 24 + opt + 40 * i
-        size, va, flags = (int.from_bytes(head[s + k:s + k + 4], "little") for k in (8, 12, 36))
-        if va <= rva < va + size:
-            return bool(flags & 0x20000000)
-    return False
-
-
-def pick_exe(version, paths):
-    """The one of paths that is the unpacked executable the version's axioms were written for, else None."""
-    if version not in VERSIONS:
-        return None
-    line = next(l for l in open(datafile(version, "axioms")) if l.startswith("image\t")).split()
-    want = (int(line[1], 16), int(line[2], 16))
-    return next((p for p in paths if os.path.isfile(p) and image_id(p) == want), None)
 REGS = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
 ARGS = ["rcx", "rdx", "r8", "r9"]
 
@@ -128,75 +97,24 @@ def owner(fs, rva):
     return fs[k] if k >= 0 else None
 
 
-# ---------------------------------------------------------------- the kernel
+# ---------------------------------------------------------------- the kernel's answers (gameindex.py)
 
-def run(args, check=True):
-    r = subprocess.run([KERNEL] + args, capture_output=True, text=True)
-    if check and r.returncode:
-        sys.exit("the kernel failed: " + r.stderr.strip()[-500:])
-    return r.stdout
-
-
-def last_insn(exe_path, f, end):
-    """(start, text) of the last instruction before end, decoding f's code straight from its start, or None."""
-    last = None
-    for line in run(["dis", exe_path, f"{f:x}", f"{end:x}"]).splitlines():
-        m = re.match(r"([0-9a-f]+): (.*)$", line)
-        if m:
-            last = (int(m[1], 16), m[2].strip())
-    return last
-
-
-def call_before(exe_path, f, ret):
+def call_before(index, f, ret):
     """The call instruction that ends at the return address ret, if f's code decodes to it."""
-    last = last_insn(exe_path, f, ret)
+    last = index.last_insn(f, ret)
     return last if last and last[1].startswith("call") else None
 
 
-def patched(crash, exe_path, f):
+def patched(crash, index, f):
     """When the instruction the log shows is not the game's own there, the game's code was changed in memory: the
     game's instruction covering that address and where it starts. None when they agree or the log shows none."""
     mine = (crash.insn or "").split()
     if not mine and not re.search(r"\+[0-9A-Fa-f]+(?: -> \S+)?\t[a-z]", section(crash.text, "CALL STACK") + section(crash.text, "PROBABLE CALL STACK")):
         return None  # this Crash Logger version prints no instructions at all
-    disk = last_insn(exe_path, f, crash.offset + 1)  # the game's own instruction covering the fault
+    disk = index.last_insn(f, crash.offset + 1)  # the game's own instruction covering the fault
     if not disk or disk[0] == crash.offset and mine and disk[1].split()[0] == mine[0]:
         return None
-    here = run(["dis", exe_path, f"{crash.offset:x}", f"{crash.offset + 1:x}"]).strip().splitlines()
-    if mine and here and here[0].split(": ", 1)[-1].split()[0] == mine[0]:
-        return None  # the same bytes decoded from here: the code is the game's, only entered mid-instruction
     return disk
-
-
-def build(version, exe_path):
-    """Check the whole game once and keep every fact in cache/<version>/: a few minutes, once per version."""
-    os.makedirs(os.path.dirname(cache(version)), exist_ok=True)
-    print(f"Checking the whole game ({version}) once (a few minutes); later logs reuse it.", file=sys.stderr)
-    run(["all", exe_path, datafile(version, "functions"), cache(version, "facts.tsv"), cache(version, "refused.tsv"),
-         f"axioms={datafile(version, 'axioms')}", "jobs=3", f"save={cache(version)}"])
-
-
-def states(version, exe_path, shown, sites):
-    """The kernel's answer on the functions and its states at the sites, with the saved facts for their callees ->
-    ({site: (depth, {register or slot offset: value})}, {function: (kind or 'refused', reason)})."""
-    if not os.path.exists(cache(version)):
-        build(version, exe_path)
-    out = run(["at", exe_path, cache(version), f"axioms={datafile(version, 'axioms')}", "show=" + ",".join(f"{f:x}" for f in shown),
-               "at=" + ",".join(f"{s:x}" for s in sites), "loose"])
-    got, verdict, cur = {}, {}, None
-    for line in out.splitlines():
-        m = re.match(r"([0-9a-f]+)\t(\w+)\t?(.*)$", line)
-        if m:
-            verdict[int(m[1], 16)] = (m[2], m[3])
-            continue
-        m = re.match(r"  at ([0-9a-f]+): .*\(depth ([0-9a-f]+)\)$", line)
-        if m:
-            cur = got.setdefault(int(m[1], 16), (int(m[2], 16), {}))[1]
-            continue
-        m = re.match(r"    (\[([+-]0x[0-9a-f]+)\]|\w+)\s+(.*)$", line)
-        if m and cur is not None:
-            cur[int(m[2], 16) if m[2] else m[1]] = m[3].strip()
-    return got, verdict
 
 
 # ---------------------------------------------------------------- what a value is, in words
@@ -371,18 +289,17 @@ def operand_regs(insn, held=None, vals=None):
     return [(r, "index" if k and role == "address" and len(regs) == 2 else role) for k, (r, role) in enumerate(regs)]
 
 
-def explain(crash, exes, html=None, data=None):
-    """exes: candidate unpacked executables; the one the log's version was checked on is used."""
+def explain(crash, html=None, data=None):
     if crash.exception is None:
         return ["Not explained: the log has no 'Unhandled exception' line."]
     if crash.thrower:  # nothing for the kernel to trace: the module that threw is the answer
         return from_log(crash, html, "")
     if crash.version not in VERSIONS:
         return from_log(crash, html, f"Not explained: the log is from Skyrim {crash.version}; the kernel's data is for {', '.join(VERSIONS)}.")
-    exe_path = pick_exe(crash.version, exes)
-    if exe_path is None:
-        return [f"Not explained: none of the executables given (--exe or LEANCRASHHELPER_EXE) is the unpacked "
-                f"{crash.game} {crash.version}."]
+    path = cache(crash.version, "index.bin")
+    if not os.path.exists(path):
+        return from_log(crash, html, "") + [f"From the log alone: the data for Skyrim {crash.version} is not installed ({path})."]
+    index = gameindex.Index(path)
     fs = functions(crash.version)
     first = next((k for k, fr in enumerate(crash.frames) if fr[1] and fr[2] == crash.game), None)
     if first is None or crash.base is None:
@@ -394,7 +311,7 @@ def explain(crash, exes, html=None, data=None):
     crash.names = gamenames.Names(crash.version)
     whole = list(crash.regs.values()) + list(crash.stack.values())
     if crash.memory:  # the object's own function table says what it is, and whether a pointer is to its start
-        crash.memory.open_image(exe_path, crash.names)
+        crash.memory.names, crash.memory.classes = crash.names, index.classes
         for values in (crash.regs, crash.stack):
             for k, raw in values.items():
                 if crash.memory.class_at(raw[0]):
@@ -407,27 +324,28 @@ def explain(crash, exes, html=None, data=None):
         if not probable or mod != crash.game:
             break
         f = owner(fs, off)
-        site, insn = (off, crash.insn) if (k == 0 and at_fault) else (call_before(exe_path, f, off) or [None, None])
+        site, insn = (off, crash.insn) if (k == 0 and at_fault) else (call_before(index, f, off) or [None, None])
         if f is None or site is None:
             break
         frames.append({"f": f, "site": site, "id": fid, "ret": off, "insn": insn})
     for inner, caller in zip(frames, frames[1:]):
-        inner["cut"] = broken(crash, exe_path, fs, inner["f"], caller)
+        inner["cut"] = broken(crash, index, fs, inner["f"], caller)
     if not frames:
         return from_log(crash, html, "Not explained: the first game frame's return address does not follow a call the kernel can decode.")
-    crash.in_data = crash.module == crash.game and not in_code(exe_path, crash.offset)
+    crash.in_data = crash.module == crash.game and not index.in_code(crash.offset)
     if at_fault and not crash.in_data:
-        crash.patched = patched(crash, exe_path, frames[0]["f"])
-    got, verdict = states(crash.version, exe_path, [x["f"] for x in frames], [x["site"] for x in frames])
+        crash.patched = patched(crash, index, frames[0]["f"])
+    got, verdict = index.states([x["f"] for x in frames], [x["site"] for x in frames])
     for site in set(re.findall(r"ret\(([0-9a-f]+)\)", repr(got))):  # name the callee of each call whose result is used
-        m = re.search(r"^[0-9a-f]+: call (.*)$", run(["dis", exe_path, site, f"{int(site, 16) + 16:x}"]), re.M)
+        insn = index.last_insn(owner(fs, int(site, 16)), int(site, 16) + 1)
+        m = re.match(r"call (.*)$", insn[1]) if insn else None
         if m:
             t = re.sub(r"0x14([0-9a-f]{7})\b", lambda x: x[1].lstrip("0") or "0", m[1])
             TARGETS[int(site, 16)] = f" (of {t})"
     # each frame's stack pointer as an offset into the log's STACK section, while the return addresses line up there
     for n, fr in enumerate(frames):
         fr["depth"], fr["vals"] = got.get(fr["site"], (None, {}))
-        fr["verdict"] = verdict.get(fr["f"], ("refused", "no answer"))
+        fr["verdict"] = verdict.get(fr["f"], ("refused", True))
         if n == 0:  # outside the game, the first game frame begins above the slot that holds its return address
             ret = next((o for o, e in sorted(crash.stack.items()) if e[0] == crash.base + fr["ret"]), None)
             fr["rsp"] = 0 if at_fault else (None if ret is None else ret + 8)
@@ -462,13 +380,14 @@ def from_log(crash, html, why):
     return [headline(crash), page.write_short(html, crash)]
 
 
-def broken(crash, exe_path, fs, inner, caller):
+def broken(crash, index, fs, inner, caller):
     """Whether something may have run between the caller's call and the function inner, so that the values the caller passed
     are not known to be the ones inner got: the game's own call goes elsewhere (a hook, or a jump onwards), or a DLL changed
     that call or inner's first bytes. A call through a pointer cannot be checked."""
     m = re.match(r"call 0x14([0-9a-f]{7})$", caller["insn"] or "")
     if m and owner(fs, int(m[1], 16)) != inner:
-        jump = re.match(r"[0-9a-f]+: jmp 0x14([0-9a-f]{7})$", (run(["dis", exe_path, m[1], f"{int(m[1], 16) + 1:x}"], check=False).splitlines() or [""])[0])
+        first = index.last_insn(owner(fs, int(m[1], 16)), int(m[1], 16) + 1)
+        jump = first and re.match(r"jmp 0x14([0-9a-f]{7})$", first[1])
         if not jump or int(jump[1], 16) != inner:
             return True
     return any(mod == crash.game and (inner <= off < inner + 16 or off <= caller["site"] < off + n) for mod, off, n, _, _ in getattr(crash, "hooks", []))
@@ -581,18 +500,13 @@ def hooks_beside(log_path, crash):
 def main():
     a = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     a.add_argument("log")
-    a.add_argument("--exe", action="append", help="an unpacked game executable; give one per version, or list them "
-                   f"in LEANCRASHHELPER_EXE separated by '{os.pathsep}'; the one matching the log's version is used")
     a.add_argument("--html", metavar="FILE", help="also write the explanation for a person, in game terms, to an HTML page")
     a.add_argument("--data", metavar="DIR", help="with --html: the game's Data folder, read to find where meshes come from")
     o = a.parse_args()
-    exes = o.exe or [p for p in os.environ.get("LEANCRASHHELPER_EXE", "").split(os.pathsep) if p]
-    if not exes:
-        sys.exit("give --exe or set LEANCRASHHELPER_EXE to the unpacked game executable")
     crash = Crash(open(o.log, encoding="utf-8", errors="replace").read())
     crash.hooks = hooks_beside(o.log, crash)
     crash.memory = memory_beside(o.log, crash)
-    lines = explain(crash, exes, o.html, o.data)
+    lines = explain(crash, o.html, o.data)
     print("\n".join(lines))
 
 

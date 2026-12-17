@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import leancrashhelper as c  # noqa: E402
@@ -48,15 +49,29 @@ class Parse(unittest.TestCase):
 
     def test_no_exception_line_is_refused(self):
         x = c.Crash(LOG.replace("Unhandled exception", "Handled"))
-        self.assertTrue(c.explain(x, ["unused"])[0].startswith("Not explained"))
+        self.assertTrue(c.explain(x)[0].startswith("Not explained"))
 
-    def test_other_version_is_refused(self):
-        x = c.Crash(LOG.replace("v1.6.1170", "v1.6.1179"))
-        self.assertTrue(c.explain(x, ["unused"])[0].startswith("Not explained"))
+    def test_a_version_without_its_index_is_told(self):
+        with mock.patch.object(c, "cache", lambda *_: "nowhere"):
+            self.assertIn("not installed", c.explain(c.Crash(LOG))[-1])
 
-    def test_wrong_executable_is_refused(self):
-        x = c.Crash(LOG)
-        self.assertIn("none of the executables", c.explain(x, [__file__])[0])
+    def test_index(self):
+        import lzma
+        import gameindex
+        block = "F 1000\n3 mov\n5 call 0x140002000\n1 ret\n= GIVEN 1\n@1000 8\nrcx arg(rcx)+0x0\n+10 entry rbx\n@1003 28\n-+10\nrdx Sp(0)\nF 2000\n5 jmp 0x140003000\n= refused 0\n"
+        data = lzma.compress(block.encode())
+        table = lzma.compress(f"image 1000 3000\nclass 5000 16 Thing\nblock 1000 0 {len(data)}".encode())
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "index.bin")
+            with open(path, "wb") as f:
+                f.write(data + table + len(table).to_bytes(4, "little"))
+            x = gameindex.Index(path)
+            got = x.states([0x1000, 0x2000], [0x1000, 0x1003])
+            self.assertEqual(got[0], {0x1000: (8, {"rcx": "arg(rcx)+0x0", 0x10: "entry rbx"}), 0x1003: (0x28, {"rcx": "arg(rcx)+0x0", "rdx": "Sp(0)"})})
+            self.assertEqual(got[1], {0x1000: ("GIVEN", True), 0x2000: ("refused", False)})
+            self.assertEqual((x.last_insn(0x1000, 0x1008), x.last_insn(0x1000, 0x1004)), ((0x1003, "call 0x140002000"),) * 2)
+            self.assertEqual((x.in_code(0x2FFF), x.in_code(0x3000), x.classes), (True, False, {0x5000: ("Thing", 16)}))
+            x.file.close()
 
     def test_hooks_report_beside_the_log(self):
         with tempfile.TemporaryDirectory() as d:

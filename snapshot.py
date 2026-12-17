@@ -13,6 +13,8 @@ BLOCK = 256
 
 
 class Snapshot:
+    classes = {}  # the rva of each function table -> (its class, its offset in the object), from the index
+
     def __init__(self, data):
         self.blocks, self.maps, self.threads = {}, [], {}
         if data[:8] != b"CXSNAP1\0":
@@ -39,13 +41,6 @@ class Snapshot:
         """Whether it was saved at the crash the log describes: the same place, with the same registers."""
         return crash.base is not None and self.base == crash.base and all(self.regs.get(r) == v[0] for r, v in crash.regs.items())
 
-    def open_image(self, exe_path, names):
-        """The executable's fixed data (function tables and class names), which the snapshot leaves out."""
-        self.names, self.image = names, open(exe_path, "rb").read()
-        pe = int.from_bytes(self.image[0x3C:0x40], "little")
-        n, opt = struct.unpack_from("<H", self.image, pe + 6)[0], struct.unpack_from("<H", self.image, pe + 20)[0]
-        self.sections = [struct.unpack_from("<4I", self.image, pe + 24 + opt + 40 * i + 8) for i in range(n)]
-
     def read(self, a, n):
         out = b""
         while len(out) < n:
@@ -70,12 +65,6 @@ class Snapshot:
         out = out.split(b"\0")[0]
         return out.decode("latin-1") if len(out) >= 4 and re.fullmatch(rb"[ -~]+", out) else None
 
-    def fixed(self, rva, n):
-        for size, va, raw_size, raw in self.sections:
-            if va <= rva and rva + n <= va + raw_size:
-                return self.image[raw + rva - va:raw + rva - va + n]
-        return None
-
     def state(self, a):
         """What is at an address: 'free', 'reserved', 'fixed' (readable only), 'data', or 'closed' (may not be read)."""
         i = bisect.bisect_right(self.begins, a) - 1
@@ -87,16 +76,7 @@ class Snapshot:
     def class_at(self, a):
         """The class of the object around a, from the function table at a, and how far inside the object a is -> (class, offset) or None."""
         table = self.u64(a)
-        if table is None or not self.base + 8 <= table < self.base + self.size:
-            return None
-        col = self.fixed(table - self.base - 8, 8)
-        col = col and int.from_bytes(col, "little") & 0xFFFFFFFF  # an address for the preferred image base 0x140000000
-        info = col and self.fixed(col - 0x40000000, 24)
-        if not info or struct.unpack_from("<I", info)[0] != 1:
-            return None
-        name = (self.fixed(struct.unpack_from("<I", info, 12)[0] + 16, 120) or b"").split(b"\0")[0]
-        m = re.fullmatch(rb"\.\?A[VU](\w+)@@", name)
-        return (m[1].decode(), struct.unpack_from("<I", info, 4)[0]) if m else None
+        return table and self.classes.get(table - self.base)
 
     def describe(self, v):
         """A value the way Crash Logger prints one -> (value, what it is, detail lines)."""

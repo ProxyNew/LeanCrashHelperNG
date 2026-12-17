@@ -337,7 +337,7 @@ def write(path, crash, frames, at_fault, items, data=None):
     out.append(f"<li>The steps are read from the game's code by the EffectMap kernel; the values are the log's. "
                f"{lined} of {len(frames)} game functions on the call stack matched the logged stack.</li>")
     used = {0} | {n for it in items for n in it["hops"]}
-    unproven = [fn(n) for n in sorted(used) if frames[n]["verdict"][0] == "refused" or "what image" in frames[n]["verdict"][1]]
+    unproven = [fn(n) for n in sorted(used) if frames[n]["verdict"][0] == "refused" or frames[n]["verdict"][1]]
     if unproven:
         out.append(f"<li>Not fully proven yet: {e(', '.join(unproven))}. The path shown is one the code takes; an unchecked "
                    "call there could also have changed the value.</li>")

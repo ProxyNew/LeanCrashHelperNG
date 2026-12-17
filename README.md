@@ -18,12 +18,16 @@ Version 0.9.0.
 
 ## Use
 
-A player installs `LEANCrashHelper X.Y.Z.zip` as a mod, beside Crash Logger. The plugin starts a hidden reader with the
-game; it waits for the game to end, and when there is a new crash log it writes the page beside the log and opens it in
-the browser. `OpenPage = no` in `LEANCrashHelper.ini` turns that off. For an older log, drop it on `LEANCrashHelper.bat`
-in `SKSE\Plugins\LEANCrashHelper`; started alone, that explains the newest log in `Documents\My Games\Skyrim...\SKSE`,
-and asks for the folder once when there is none. `python -I package.py <folder> <plugin zip>` builds the mod from the
-folder of Python's unpacked embeddable zip (python.org), the plugin's zip (below) and the indexes in `cache/`.
+A player has two downloads:
+
+- **`LEANCrashHelper X.Y.Z.zip`, automatic.** A mod, installed beside Crash Logger. The plugin starts a hidden reader with
+  the game; it waits for the game to end, and when there is a new crash log it writes the page beside the log and opens
+  it in the browser. `OpenPage = no` in `LEANCrashHelper.ini` turns that off.
+- **`LEANCrashHelper Manual X.Y.Z.zip`, for an older log or someone else's.** Not a mod: unpack it anywhere, start
+  `LEANCrashHelper.bat` and choose the log (or drop the log on it). The page is written beside the log and opened.
+
+`python -I package.py <folder> <plugin zip>` builds both from the folder of Python's unpacked embeddable zip
+(python.org), the plugin's zip (below) and the indexes in `cache/`.
 
 From this repository:
 

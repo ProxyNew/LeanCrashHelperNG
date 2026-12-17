@@ -1,8 +1,9 @@
-"""Build the player's download: python -I package.py <folder with Python's unpacked embeddable zip> <the plugin's zip>
+"""Build the player's downloads: python -I package.py <folder with Python's unpacked embeddable zip> <the plugin's zip>
 
-build/LEANCrashHelper X.Y.Z.zip, a mod: the plugin, and in SKSE/Plugins/LEANCrashHelper the tool it starts, Python, the
-data of every version in cache/ and LEANCrashHelper.bat for explaining an older log by hand. The
-Address Library Database's function names state no licence, so they stay out, also of the tables they were carried into.
+build/LEANCrashHelper X.Y.Z.zip, a mod: the plugin, and the reader it starts (the tool, Python and the data of every
+version in cache/). build/LEANCrashHelper Manual X.Y.Z.zip: the same reader without the plugin, started with
+LEANCrashHelper.bat to pick a log by hand. The Address Library Database's function names state no licence, so they stay
+out, also of the tables they were carried into.
 """
 import gzip
 import os
@@ -40,9 +41,15 @@ def main():
         shutil.copy(c.datafile(v, "functions"), os.path.join(app, "data"))
         with gzip.open(os.path.join(app, "cache", v, "game-names.tsv.gz"), "wt", encoding="utf-8") as f:
             f.writelines(r for r in rows(v) if not r.startswith("N\t") or r.split("\t")[2] in ours)
-    with open(os.path.join(home, "LEANCrashHelper.bat"), "w", newline="\r\n") as f:
-        f.write('@echo off\ntitle LEANCrashHelper\n"%~dp0python\\python.exe" -I -X utf8 "%~dp0app\\player.py" %1\necho.\npause\n')
     print(shutil.make_archive(out, "zip", out))
+    manual = os.path.join(HERE, "build", f"LEANCrashHelper Manual {version}")
+    shutil.rmtree(manual, ignore_errors=True)
+    shutil.move(home, os.path.join(manual, "LEANCrashHelper"))
+    with open(os.path.join(manual, "LEANCrashHelper", "LEANCrashHelper.bat"), "w", newline="\r\n") as f:
+        f.write('@start "" "%~dp0python\\pythonw.exe" -I -B -X utf8 "%~dp0app\\player.py" %1\n')
+    print(shutil.make_archive(manual, "zip", manual))
+    shutil.rmtree(out)
+    shutil.rmtree(manual)
 
 
 if __name__ == "__main__":

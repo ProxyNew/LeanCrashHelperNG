@@ -10,6 +10,9 @@ Operands operand_regs(const string& a_insn, const Regs& a_held, const Vals& a_va
 {
 	const auto m = re(R"(\[([^\]]+)\])").search(a_insn);
 	if (!m) {
+		if (re("rep stos").match(a_insn)) {  // fills the memory at rdi
+			return { { "rdi", "address" } };
+		}
 		const auto call = re(R"((?:call|jmp)\s+(r\w+)$)").match(strip(a_insn));
 		return among(REGS, call[1]) ? Operands{ { call[1], "function" } } : Operands();
 	}

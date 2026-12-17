@@ -535,9 +535,13 @@ static std::vector<Suspect> suspects(const Crash& a_crash, const Trace& a_trace)
 	if (out.empty() && probable.size() < 2) {  // the log lost the call stack: the first mod's address near the top of the stack
 		for (auto at = a_crash.stack.begin(); at != a_crash.stack.end() && at->first < 0x100; ++at) {
 			if (const auto dll = re(R"(\(void\* -> (\S.*?\.dll)\+)").match(at->second->rest)[1]; is_mod(dll, a_crash)) {
-				add("near", "dll", dll, "has its address close to the top of the stack, so it probably called the code that crashed", dll_steps(a_crash, dll));
+				add("near", "dll", dll, "has its address close to the top of the stack, so it may have led to the code that crashed", dll_steps(a_crash, dll));
 				break;
 			}
+		}
+		const auto scanned = std::find_if(a_crash.frames.begin(), a_crash.frames.end(), [&](auto& f) { return is_mod(f.module, a_crash); });
+		if (out.empty() && scanned != a_crash.frames.end()) {
+			add("near", "dll", scanned->module, "is the first mod among the addresses left on the stack, so it may have led to the code that crashed", dll_steps(a_crash, scanned->module));
 		}
 	}
 	// the DLL the innermost run of game (or system) code was called from; the kernel says whether the bad value came in there
@@ -596,8 +600,9 @@ static std::vector<Suspect> suspects(const Crash& a_crash, const Trace& a_trace)
 	for (const auto& f : files(a_crash.stack_values())) {
 		save = is_save(f) && length(f) > length(save) ? f : save;
 	}
-	if (!save.empty()) {
-		add("near", "file", save, running("Save|LoadGame") ? "is the save the game was loading or writing" : "is a save whose name was still in memory, whatever the game did with it",
+	// only while one is loaded: otherwise the save did nothing
+	if (!save.empty() && !in_mod(a_crash) && (running("LoadGame") || has(a_crash.text, "BGSLoadGameBuffer"))) {
+		add("near", "file", save, "is a save whose name was in memory while the game was loading one",
 			file_steps(save));
 	}
 	auto names = files(near_values);
@@ -828,7 +833,7 @@ static string fault(const Crash& a_crash, const Trace& a_trace)
 		means = "This instruction needs one, so the code was given the address of something else, or a damaged one";
 	}
 	if (role == "index") {
-		const auto n = v < 1ull << 32 ? static_cast<int64_t>(static_cast<int32_t>(v)) : static_cast<int64_t>(v);
+		const auto n = static_cast<int64_t>(v);  // an address takes the whole register, also when only its low half was set
 		const auto base = std::find_if(a_trace.items.begin(), a_trace.items.end(), [](auto& i) { return i.role == "address" && i.w.place; });
 		auto       list = base == a_trace.items.end() ? "" : item_text(*base);
 		list = list.empty() ? "a list" : list;
@@ -839,7 +844,8 @@ static string fault(const Crash& a_crash, const Trace& a_trace)
 		       ".";
 	}
 	const auto from = it && it->w.place ? item_words(it->w.place, *it, a_crash, a_trace) : Said();
-	if (sort == "image" && !writes(a_crash)) {
+	if (sort == "image" && !writes(a_crash)) {  // reading what is read-only does not fail
+		what = format("an address inside the game's own program ({:#x}), at a place that cannot be read", v);
 		means = "Possibly the address was damaged";
 	}
 	const auto s = Place_ + " tried to " + (writes(a_crash) ? "change " : "use ") + e(from.cls.empty() ? "an object" : a(named(from.cls))) + (from.text.empty() ? "" : " from " + e(from.text)) +

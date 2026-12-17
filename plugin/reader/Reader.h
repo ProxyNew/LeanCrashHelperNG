@@ -140,13 +140,13 @@ public:
 		bool refused = true, unknown = true;
 	};
 
-	Index(const std::filesystem::path& a_data, const string& a_version);  // versions stays empty without the file, names without the version
+	Index(const std::filesystem::path& a_data, const string& a_version);  // a_data: the folder; names stays empty without the version's file
 	optional<Insn>       last_insn(u64 a_function, u64 a_end);            // the last one before a_end
 	std::map<u64, State> states(const std::vector<u64>& a_functions, const std::set<u64>& a_sites, std::map<u64, Answer>& a_answers);
 	bool                 in_code(u64 a_rva) const;
 	optional<u64>        owner(u64 a_rva) const;  // the function an address is in
 
-	Strs                                  versions;  // the ones in the file
+	Strs                                  versions;  // the ones in the folder
 	string                                names;     // the version's name table
 	std::map<u64, std::pair<string, u64>> classes;   // a function table's address -> its class, its offset in the object
 

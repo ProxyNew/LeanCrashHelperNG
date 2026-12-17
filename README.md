@@ -17,15 +17,15 @@ how the crash compares with the player's other logs.
 
 ## Use
 
-A player has two downloads:
+Two kinds of download:
 
-- **`LEANCrashHelper X.Y.Z.zip`, automatic.** A mod, installed beside
+- **`LEANCrashHelper X.Y.Z for <game version>.zip`, automatic, one per game version.** A mod, installed beside
   [Crash Logger](https://www.nexusmods.com/skyrimspecialedition/mods/59818). The plugin starts `LEANCrashHelper.exe` with
   the game; it waits for the game to end, and when there is a new crash log it writes the page beside the log and opens
   it in the browser. `OpenPage = no` in `LEANCrashHelper.ini` turns that off.
 - **`LEANCrashHelper Manual X.Y.Z.zip`, for an older log or someone else's.** Not a mod: unpack it anywhere, start
   `LEANCrashHelper.exe` and choose the log (or drop the log on it). The page is written beside the log and opened. The
-  mod's own copy in `SKSE/Plugins/LEANCrashHelper` does the same.
+  mod's own copy in `SKSE/Plugins/LEANCrashHelper` does the same. This one holds the data of every game version.
 
 LEANCrashHelper writes only into the crash log folder, changes no game file or setting, and sends nothing.
 
@@ -41,10 +41,10 @@ of reading the file's code, which does not apply.
 
 ## Build
 
-1. The plugin and the reader, as under [The SKSE plugin](#the-skse-plugin). `Explain.exe <LEANCrashHelper.data> <crash log>
+1. The plugin and the reader, as under [The SKSE plugin](#the-skse-plugin). `Explain.exe <build/data> <crash log>
    [page.html]` in the build folder prints one explanation, for work on the reader.
-2. The downloads: `python -I package.py <the plugin's build folder>` writes both into `build/`, from the indexes and names
-   in `cache/`. `python -I package.py --data` writes only `build/LEANCrashHelper.data`.
+2. The downloads: `python -I package.py <the plugin's build folder>` writes them into `build/`, from the indexes and names
+   in `cache/`. `python -I package.py --data` writes only `build/data/<version>.data`.
 3. The test: `python -I tests/test_reader.py <the plugin's build folder>`.
 
 The names need two tables in `cache/`, neither kept here:

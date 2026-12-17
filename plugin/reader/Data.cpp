@@ -1,5 +1,5 @@
-// LEANCrashHelper.data (package.py writes it): "LCHDATA1", the number of pieces, then per piece its name (16 bytes), position
-// and size. A game version has three: <version>/i, the index (gameindex.py), and packed with xz <version>/n, the names
+// <version>.data, one file per game version (package.py writes them): "LCHDATA1", the number of pieces, then per piece its name
+// (16 bytes), position and size. There are three: <version>/i, the index (gameindex.py), and packed with xz <version>/n, the names
 // (gamenames.py), and <version>/f, where the functions start.
 #include "Reader.h"
 
@@ -7,7 +7,7 @@
 
 #include <fstream>
 
-[[noreturn]] static void damaged() { throw std::runtime_error("LEANCrashHelper.data is damaged; install LEANCrashHelper again"); }
+[[noreturn]] static void damaged() { throw std::runtime_error("LEANCrashHelper's data file is damaged; install LEANCrashHelper again"); }
 
 static string unpack(const string& a_data)
 {
@@ -59,9 +59,15 @@ string Index::piece(u64 a_at, u64 a_size) const
 }
 
 Index::Index(const std::filesystem::path& a_data, const string& a_version) :
-	file(a_data)
+	file(a_data / (a_version + ".data"))
 {
-	if (!std::filesystem::exists(file)) {
+	std::error_code error;
+	for (const auto& entry : std::filesystem::directory_iterator(a_data, error)) {
+		if (entry.path().extension() == ".data") {
+			versions.push_back(utf8(entry.path().stem()));
+		}
+	}
+	if (!among(versions, a_version)) {
 		return;
 	}
 	const auto head = piece(0, 16);
@@ -74,10 +80,6 @@ Index::Index(const std::filesystem::path& a_data, const string& a_version) :
 	for (u64 i = 0; i < count; i++) {
 		const string name = list.substr(32 * i, 16).c_str();
 		pieces[name] = { number<u64>(list, 32 * i + 16), number<u64>(list, 32 * i + 24) };
-		add_new(versions, name.substr(0, name.find('/')));
-	}
-	if (!among(versions, a_version)) {
-		return;
 	}
 	const auto whole = [&](const char* a_name) { return unpack(piece(pieces[a_version + a_name].first, pieces[a_version + a_name].second)); };
 	names = whole("/n");

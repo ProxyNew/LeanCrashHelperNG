@@ -1,8 +1,8 @@
 """Build the player's downloads: python -I package.py <the plugin's build folder>
 
-build/LEANCrashHelper X.Y.Z.zip, a mod: the plugin, its settings, and the reader it starts (the program, the kernel's data of
-every version in cache/, the licences). build/LEANCrashHelper Manual X.Y.Z.zip: the reader alone, started by hand.
---data writes only build/LEANCrashHelper.data, the reader's data file (plugin/reader/Data.cpp reads it). The Address Library
+build/LEANCrashHelper X.Y.Z for <game version>.zip, a mod: the plugin, its settings, and the reader it starts (the program, the
+kernel's data for that version, the licences). build/LEANCrashHelper Manual X.Y.Z.zip: the reader alone, with every version's data.
+--data writes only build/data/<game version>.data, the reader's data files (plugin/reader/Data.cpp reads them). The Address Library
 Database's function names state no licence, so they stay out of it, also where they were carried into a table.
 """
 import glob
@@ -15,8 +15,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.join(HERE, "build")
-DATA = os.path.join(BUILD, "LEANCrashHelper.data")
-VERSIONS = ("1.6.1170", "1.6.1179", "1.6.640", "1.7.104", "1.5.97", "1.4.15")  # the first has only CommonLib's names
+DATA = os.path.join(BUILD, "data")
+VERSIONS = {"1.6.1170": "1.6.1170", "1.6.1179": "1.6.1179 (GOG)", "1.6.640": "1.6.640", "1.7.104": "1.7.104", "1.5.97": "1.5.97", "1.4.15": "VR 1.4.15"}  # the first has only CommonLib's names
 
 
 def read(*path):
@@ -25,7 +25,7 @@ def read(*path):
 
 
 def container(path, pieces):
-    """The reader's data file from (name, bytes) pairs."""
+    """A data file from (name, bytes) pairs."""
     at = 16 + 32 * len(pieces)
     with open(path, "wb") as f:
         f.write(b"LCHDATA1" + struct.pack("<Q", len(pieces)))
@@ -37,15 +37,15 @@ def container(path, pieces):
 
 
 def write_data():
-    pieces, ours = [], None
+    ours = None
+    shutil.rmtree(DATA, ignore_errors=True)
+    os.makedirs(DATA)
     for v in VERSIONS:
         rows = read("cache", v, "game-names.tsv").decode().splitlines()
         ours = ours or {r.split("\t")[2] for r in rows if r.startswith("N\t")}
         names = "\n".join(r for r in rows if not r.startswith("N\t") or r.split("\t")[2] in ours)
         starts = "\n".join(x.split()[0] for x in read("data", f"functions-{v}.txt").decode().splitlines() if x.strip())
-        pieces += [(f"{v}/i", read("cache", v, "index.bin")), (f"{v}/n", lzma.compress(names.encode())), (f"{v}/f", lzma.compress(starts.encode()))]
-    os.makedirs(BUILD, exist_ok=True)
-    container(DATA, pieces)
+        container(os.path.join(DATA, v + ".data"), [(f"{v}/i", read("cache", v, "index.bin")), (f"{v}/n", lzma.compress(names.encode())), (f"{v}/f", lzma.compress(starts.encode()))])
 
 
 def main():
@@ -64,7 +64,7 @@ def main():
     reader = os.path.join(manual, "LEANCrashHelper")
     os.makedirs(reader)
     shutil.copy(os.path.join(made, "LEANCrashHelper.exe"), reader)
-    shutil.copy(DATA, reader)
+    shutil.copytree(DATA, reader, dirs_exist_ok=True)
     with open(os.path.join(reader, "LICENSE.txt"), "wb") as f:  # ours, then those of the libraries built in
         f.write(read("LICENSE"))
         notices = [(os.path.basename(os.path.dirname(n)), read(n)) for n in sorted(glob.glob(os.path.join(glob.escape(made), "vcpkg_installed", "*", "share", "*", "copyright")))]
@@ -76,7 +76,11 @@ def main():
                 f.write(f"\n\n{'-' * 40} {name}\n\n".encode() + text)
     print(shutil.make_archive(manual, "zip", manual))
     shutil.move(reader, plugins)
-    print(shutil.make_archive(mod, "zip", mod))
+    for v, name in VERSIONS.items():
+        for old in glob.glob(os.path.join(glob.escape(plugins), "LEANCrashHelper", "*.data")):
+            os.remove(old)
+        shutil.copy(os.path.join(DATA, v + ".data"), os.path.join(plugins, "LEANCrashHelper"))
+        print(shutil.make_archive(f"{mod} for {name}", "zip", mod))
     shutil.rmtree(mod)
     shutil.rmtree(manual)
 

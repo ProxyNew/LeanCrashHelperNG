@@ -1,4 +1,4 @@
-// For work on the reader, not shipped: Explain.exe <LEANCrashHelper.data> <crash log> [page] prints the explanation.
+// For work on the reader, not shipped: Explain.exe <folder with the .data files> <crash log> [page] prints the explanation.
 // With a text file of "<log><tab><page><tab><answer file>" lines in place of the log it explains all of them.
 #include "Reader.h"
 
@@ -16,7 +16,7 @@ static string explained(const File& a_data, const File& a_log, const File& a_pag
 int wmain(int a_count, wchar_t** a_args)
 {
 	if (a_count < 3) {
-		puts("Explain.exe <LEANCrashHelper.data> <crash log | list.tsv> [page]");
+		puts("Explain.exe <folder with the .data files> <crash log | list.tsv> [page]");
 		return 2;
 	}
 	const File log = a_args[2];

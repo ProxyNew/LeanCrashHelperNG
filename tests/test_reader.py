@@ -37,10 +37,10 @@ def data_file(folder):
     block = lzma.compress(INDEX.encode())
     table = lzma.compress(f"image 1000 3000\nblock 1000 0 {len(block)}".encode())
     names = "G\t5000\tTES\nF\tTES\t8\t8\tcells\tTESObjectCELL *\tptr\tTESObjectCELL\n"
-    path = os.path.join(folder, "test.data")
+    path = os.path.join(folder, "1.6.1170.data")
     package.container(path, [("1.6.1170/i", block + table + len(table).to_bytes(4, "little")),
                              ("1.6.1170/n", lzma.compress(names.encode())), ("1.6.1170/f", lzma.compress(b"1000\n2000"))])
-    return path
+    return folder
 
 
 class Reader(unittest.TestCase):
@@ -65,6 +65,11 @@ class Reader(unittest.TestCase):
     def test_without_data_the_log_alone_is_explained(self):
         out = self.explain(LOG)
         self.assertIn("the small number 70", out)
+        self.assertIn("What to do: 1.", out)
+
+    def test_the_file_for_another_game_version(self):
+        out = self.explain(LOG.replace("v1.6.1170", "v1.6.640"), data=True)
+        self.assertIn("has the data for 1.6.1170. If the mod page has a file for 1.6.640", out)
         self.assertIn("What to do: 1.", out)
 
     def test_a_paste_without_tabs_reads_the_same(self):

@@ -277,10 +277,10 @@ static Strs explain(Crash& a_crash, const File& a_page, const File& a_data)
 	}
 	Index index(a_data, a_crash.version);
 	if (index.versions.empty()) {
-		return from_log(a_crash, a_page, "the file " + utf8(a_data.filename()) + " is missing; install LEANCrashHelper again.");
+		return from_log(a_crash, a_page, "the data file is missing; install LEANCrashHelper again.");
 	}
 	if (index.names.empty()) {
-		return from_log(a_crash, a_page, "the log is from Skyrim " + a_crash.name() + "; the kernel's data is for " + join(index.versions, ", ") + ".");
+		return from_log(a_crash, a_page, "the log is from Skyrim " + a_crash.name() + ", and this copy of LEANCrashHelper has the data for " + join(index.versions, ", ") + ". If the mod page has a file for " + a_crash.name() + ", install that one.");
 	}
 	const auto first = std::find_if(a_crash.frames.begin(), a_crash.frames.end(), [&](auto& f) { return f.probable && f.module == a_crash.game; });
 	if (first == a_crash.frames.end() || !a_crash.base) {

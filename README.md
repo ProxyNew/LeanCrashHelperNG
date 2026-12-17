@@ -18,6 +18,13 @@ Version 0.9.0.
 
 ## Use
 
+A player needs only `LEANCrashHelper App X.Y.Z.zip`: unpack it and start `LEANCrashHelper.bat`. It explains the newest
+crash log in `Documents\My Games\Skyrim...\SKSE` (or the log dropped on it), writes the page beside the log and opens
+it. With no log there it asks for the folder once and remembers it. `python -I package.py <folder>` builds that zip, with
+the folder of Python's unpacked embeddable zip (python.org), from the indexes in `cache/`.
+
+From this repository:
+
 ```
 python -I leancrashhelper.py <crash log> [--html <page.html> [--data <Skyrim>\Data]]
 ```
@@ -44,8 +51,9 @@ The names need two tables in `cache/`, neither shipped here:
   SkyrimSE.exe 1.6.1170> <CommonLibSSE-NG include folder>` (the include folder gives the per-runtime accessors), then carried to each other version with `python -I gamenames.py carry <version> <map.tsv>`
   (the map from a function and data matcher; for SE and VR it also brings the AE-keyed community names over).
   Without it the page still renders, with offsets instead of field names.
-- `skyrimae.rename`: the Address Library Database's community function names (no stated licence), downloaded on the
-  first `--html` run.
+- `skyrimae.rename`: the Address Library Database's community function names, from `meh321/AddressLibraryDatabase` on
+  GitHub. It states no licence, so the player's package leaves these names out. Over 452 logs that took the sentence
+  "It happened in ..." from 22 verdicts and a function name from one, and changed no other verdict.
 
 What the kernel says of the game's code is worked out beforehand, once per game version, into
 `cache/<version>/index.bin` (about 23 MB, no game code in it): the state at every memory access and call, where each
@@ -180,3 +188,7 @@ function starts.
 - A call stack is followed only through probable game frames in an unbroken run from the first one.
 
 Every statement rests on the kernel's premises (`kernel/RULES.md`).
+
+## Licence
+
+GPL-3.0, see `LICENSE`. The class and field names come from CommonLibSSE-NG (GPL-3.0).

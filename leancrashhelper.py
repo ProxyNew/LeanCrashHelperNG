@@ -497,17 +497,20 @@ def hooks_beside(log_path, crash):
             for h in re.finditer(r"^hook (.+?)\+([0-9A-F]+) (\d+) (\w+) (.+?)(?: through \w+)?$", text, re.M)]
 
 
+def explain_file(path, html=None, data=None):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        crash = Crash(f.read())
+    crash.hooks, crash.memory = hooks_beside(path, crash), memory_beside(path, crash)
+    return explain(crash, html, data)
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     a.add_argument("log")
     a.add_argument("--html", metavar="FILE", help="also write the explanation for a person, in game terms, to an HTML page")
     a.add_argument("--data", metavar="DIR", help="with --html: the game's Data folder, read to find where meshes come from")
     o = a.parse_args()
-    crash = Crash(open(o.log, encoding="utf-8", errors="replace").read())
-    crash.hooks = hooks_beside(o.log, crash)
-    crash.memory = memory_beside(o.log, crash)
-    lines = explain(crash, o.html, o.data)
-    print("\n".join(lines))
+    print("\n".join(explain_file(o.log, o.html, o.data)))
 
 
 if __name__ == "__main__":

@@ -22,7 +22,6 @@ SE_IDS = ("1.5.97", "1.4.15")  # logs that give SE Address Library IDs, which th
 def table(version):
     return os.path.join(HERE, "cache", version, "game-names.tsv.gz")
 RENAME = os.path.join(HERE, "cache", "skyrimae.rename")
-RENAME_URL = "https://raw.githubusercontent.com/meh321/AddressLibraryDatabase/main/skyrimae.rename"
 
 
 def rows(path):
@@ -322,15 +321,9 @@ class Names:
 
 
 def load_rename():
-    """Address Library ID -> the community's name (downloaded into cache/ on first use)."""
+    """Address Library ID -> the community's name, when that file is in cache/."""
     if not os.path.exists(RENAME):
-        try:
-            import urllib.request
-            data = urllib.request.urlopen(RENAME_URL, timeout=30).read()
-            os.makedirs(os.path.dirname(RENAME), exist_ok=True)
-            open(RENAME, "wb").write(data)
-        except OSError:
-            return {}
+        return {}
     out = {}
     for line in open(RENAME, encoding="utf-8", errors="replace"):
         k = line.split(" ", 1)

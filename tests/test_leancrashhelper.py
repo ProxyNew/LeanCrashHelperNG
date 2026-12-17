@@ -55,6 +55,24 @@ class Parse(unittest.TestCase):
         with mock.patch.object(c, "cache", lambda *_: "nowhere"):
             self.assertIn("not installed", c.explain(c.Crash(LOG))[-1])
 
+    @unittest.skipUnless(os.name == "nt", "the player's starter is for Windows")
+    def test_player_finds_the_newest_log_and_remembers_a_folder(self):
+        import player
+        with tempfile.TemporaryDirectory() as d:
+            usual, other = os.path.join(d, "My Games", "Skyrim Special Edition", "SKSE"), os.path.join(d, "my [logs]")
+            for folder in (usual, os.path.join(other, "Crashlogs")):
+                os.makedirs(folder)
+            saved, log = os.path.join(d, "log-folder.txt"), os.path.join(other, "Crashlogs", "crash-2.log")
+            open(log, "w").close()
+            with mock.patch.multiple(player, documents=lambda: d, SAVED=saved), mock.patch("builtins.print"):
+                with mock.patch("builtins.input", side_effect=["C:\\nowhere", f'"{other}"']):
+                    self.assertEqual(player.find_log(), log)  # asked until a folder has logs
+                self.assertEqual(player.find_log(), log)  # remembered
+                new = os.path.join(usual, "crash-1.log")
+                open(new, "w").close()
+                os.utime(new, (2e9, 2e9))
+                self.assertEqual(player.find_log(), new)
+
     def test_index(self):
         import lzma
         import gameindex

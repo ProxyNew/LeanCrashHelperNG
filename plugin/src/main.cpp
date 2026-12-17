@@ -49,7 +49,9 @@ SKSEPluginInfo(
 	.Name = Project::NAME,
 	.Author = Project::AUTHOR,
 	.SupportEmail = "N/A",
-	.StructCompatibility = SKSE::StructCompatibility::Independent, )
+	.StructCompatibility = SKSE::StructCompatibility::Independent,
+	// the plugin uses no game address; CommonLib's default makes SKSE refuse it where Address Library is missing
+	.RuntimeCompatibility = SKSE::VersionIndependence::SignatureScanning)
 
 	SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {

@@ -321,12 +321,12 @@ def explain(crash, html=None, data=None):
     if crash.exception is None:
         return ["Not explained: the log has no 'Unhandled exception' line."]
     if crash.thrower:  # nothing for the kernel to trace: the module that threw is the answer
-        return from_log(crash, html, "")
+        return from_log(crash, html, "Not explained: the game was stopped by an error a program threw, so there is no failing value to follow.")
     if crash.version not in VERSIONS:
         return from_log(crash, html, f"Not explained: the log is from Skyrim {crash.version}; the kernel's data is for {', '.join(VERSIONS)}.")
     path = cache(crash.version, "index.bin")
     if not os.path.exists(path):
-        return from_log(crash, html, "") + [f"From the log alone: the data for Skyrim {crash.version} is not installed ({path})."]
+        return from_log(crash, html, f"Not explained: the data for Skyrim {crash.version} is not installed ({path}).")
     index = gameindex.Index(path)
     fs = functions(crash.version)
     first = next((k for k, fr in enumerate(crash.frames) if fr[1] and fr[2] == crash.game), None)
@@ -394,6 +394,29 @@ def explain(crash, html=None, data=None):
     return report(crash, frames, at_fault, html, data)
 
 
+def direct(crash, frames, items):
+    """The kernel's own words on the registers that failed, one line per function from the crash outwards, unchanged."""
+    if getattr(crash, "patched", None):
+        return ["No answer: the code that ran is not the code in the game's file, which is what the kernel reads."]
+    out = []
+    for it in [i for i in items if i["role"] != "argument"]:
+        said, regs = frames[0]["vals"][it["reg"]], [it["reg"]]
+        for n in [0] + it["hops"]:
+            vals, fr = frames[n]["vals"], frames[n]
+            said = [f"{r} = {vals[r]}" for r in regs if r in vals]
+            if not said:
+                break
+            sure = "not fully checked" if fr["verdict"][0] == "refused" else "checked, but it calls a function not known" if fr["verdict"][1] else "checked"
+            log = f"   the log: {it['raw'][0]:#x}" if n == 0 and it["raw"] else ""
+            out.append(f"{('at' if crash.module == crash.game else 'the call at') if n == 0 else '  called from'} {crash.game}+{fr['site']:X}: {', '.join(said)}   ({sure}){log}")
+            regs = [r for r in REGS if re.search(rf"(?:arg\(|entry ){r}\b", " ".join(said))]
+    passed = [f"{i['reg']} = {frames[0]['vals'][i['reg']]}" for i in items if i["role"] == "argument"]
+    if not out and passed:  # it crashed in another DLL: what the game handed over is all the game's code can tell
+        out = [f"the game's last call before the crash, at {crash.game}+{frames[0]['site']:X}, passed: {', '.join(passed)}"]
+    return out or ["No answer: " + getattr(crash, "unanswered", "the kernel could not work out this function." if frames and not frames[0]["vals"] else
+                                           "the failing instruction uses no value the kernel follows.")]
+
+
 def headline(crash):
     acc = f"; it tried to {crash.access[0]} {crash.access[1]}" if crash.access else ""
     where = f"{crash.module}+{crash.offset:X}" if crash.module else f"{crash.offset:#x} (in no module)"
@@ -405,7 +428,8 @@ def from_log(crash, html, why):
     import report as page
     if crash.exception is None or crash.module == crash.game and crash.offset == 0:
         return [why]
-    return [headline(crash), page.write_short(html, crash)]
+    crash.unanswered = why.removeprefix("Not explained: ")
+    return [headline(crash), page.write_short(html, crash), "", "The kernel's direct answer:"] + direct(crash, [], [])
 
 
 def broken(crash, index, fs, inner, caller):
@@ -485,7 +509,7 @@ def report(crash, frames, at_fault, html=None, data=None):
                       "now": now, "path": chain(w, lambda sub, live=live: live(sub[1]))})
     import report as page
     v = page.write(html, crash, frames, at_fault, items, data)
-    return [headline(crash)] + ([v] if v else [])
+    return [headline(crash)] + ([v] if v else []) + ["", "The kernel's direct answer:"] + direct(crash, frames, items)
 
 
 def chain(v, live_of):

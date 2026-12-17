@@ -188,13 +188,19 @@ def game_path(chain, names, fn_name):
 
 # ---------------------------------------------------------------- the page
 
-def verdict_html(what, who, steps):
+def verdict_html(what, who, steps, said):
     """The top of every page: what happened, what points where and how strongly, and what to do."""
+    said = ("<h2>The kernel's direct answer</h2><pre>" + html.escape("\n".join(said)) + "</pre>"
+            + ("<p class=muted>Where the failing value came from, word for word as the kernel read it from the game's code; the text above is our "
+               "reading of it and of the log. arg(rcx) is what the caller passed in rcx, [x+0x40] is what memory held at x+0x40, [image n] is the "
+               "game's own variable at n, ret(n) and out(n) are what the call at n gave back, +? is an entry of a list, "
+               "Sp is the stack, K(n) the number n, and I or 'made from' a number it does not follow. 'Checked' means the kernel worked out "
+               "everything that function can do.</p>" if " = " in said[0] else ""))
     tie = {"direct": "Part of the crash itself", "near": "Nearby, a lead and not proof", "far": "A weak lead"}
     return (f'<div class="verdict"><b>In short:</b> {what}</div>'
             + ("<h2>What it points to</h2><ul>" + "".join(f"<li><b>{html.escape(s.name)}</b> {s.why}. <span class=muted>{tie[s.strength]}.</span></li>"
                                                            for s in who) + "</ul>" if who else "")
-            + "<h2>What to do</h2><ol>" + "".join(f"<li>{x}</li>" for x in steps) + "</ol>")
+            + "<h2>What to do</h2><ol>" + "".join(f"<li>{x}</li>" for x in steps) + "</ol>" + said)
 
 
 def write_short(path, crash):
@@ -204,7 +210,7 @@ def write_short(path, crash):
         with open(path, "w", encoding="utf-8") as f:
             f.write(f"<!doctype html><meta charset=utf-8><title>Skyrim crash explained</title><style>{CSS}</style>"
                     f"<h1>Skyrim crash explained</h1><p class=muted>Skyrim {html.escape(crash.version or '')}. Built from a "
-                    f"Crash Logger SSE log by LEANCrashHelper.</p>{verdict_html(*told)}")
+                    f"Crash Logger SSE log by LEANCrashHelper.</p>{verdict_html(*told, c.direct(crash, [], []))}")
     return untag(narrate.short(*told))
 
 
@@ -214,7 +220,7 @@ h1{font-size:1.5rem}h2{font-size:1.15rem;margin-top:2rem;border-bottom:1px solid
 .val{color:#555;font-size:.9rem;margin:.2rem 0 .6rem}.rec{color:#444;font-size:.85rem;margin-left:1rem}
 .tech{color:#999;font-size:.8rem}code{background:#f3f3f3;padding:0 .2rem}table{border-collapse:collapse}
 td,th{padding:.15rem .6rem;border-bottom:1px solid #eee;text-align:left;font-size:.9rem}
-details pre{background:#f6f6f6;padding:.8rem;overflow-x:auto;font-size:.8rem}.muted{color:#777}"""
+pre{background:#f6f6f6;padding:.8rem;overflow-x:auto;font-size:.8rem}.muted{color:#777}"""
 
 
 def relevant_records(text):
@@ -256,7 +262,7 @@ def write(path, crash, frames, at_fault, items, data=None):
            f'<p class=muted>{e(crash.exception or "")} in Skyrim {"VR" if crash.game == "SkyrimVR.exe" else "SE"} {e(crash.version or "")}. '
            "Built from a Crash Logger SSE log by LEANCrashHelper.</p>"]
     told = narrate.tell(crash, items, frames, names)
-    out.append(verdict_html(*told))
+    out.append(verdict_html(*told, c.direct(crash, frames, items)))
 
     out.append("<h2>What the game was doing</h2><ul>")
     chain_names = [s.get("from") for p in paths.values() for s in p[0]] + [fn(n) for n in range(len(frames))]

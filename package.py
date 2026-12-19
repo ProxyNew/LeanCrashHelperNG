@@ -84,7 +84,7 @@ def main():
     shutil.rmtree(mod)
     for v, name in VERSIONS.items():
         path = os.path.join(BUILD, f"Data for Skyrim {name}.zip")
-        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        with zipfile.ZipFile(path, "w") as z:  # stored: the pieces are compressed already
             z.write(os.path.join(DATA, v + ".data"), f"SKSE/Plugins/LeanCrashHelperNG/{v}.data")
         print(path)
     shutil.rmtree(manual)
